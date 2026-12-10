@@ -21,6 +21,7 @@ extern NSString *const TFTImageLoaderDidLoadNotification;
 @end
 
 UIColor *TFTCostColor(NSInteger cost);
+UIFont *TFTRoundedFont(CGFloat size, UIFontWeight weight);
 UIColor *TFTTierColor(NSString *tier);
 
 // Thẻ đội hình: tên, tier, cách lên cấp, số liệu, ảnh tướng + trang bị.

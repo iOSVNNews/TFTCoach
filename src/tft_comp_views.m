@@ -99,6 +99,12 @@ NSString *const TFTImageLoaderDidLoadNotification = @"TFTImageLoaderDidLoadNotif
 
 #pragma mark - Colors
 
+UIFont *TFTRoundedFont(CGFloat size, UIFontWeight weight) {
+    UIFont *f = [UIFont systemFontOfSize:size weight:weight];
+    UIFontDescriptor *d = [f.fontDescriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded];
+    return d ? [UIFont fontWithDescriptor:d size:size] : f;
+}
+
 UIColor *TFTCostColor(NSInteger cost) {
     switch (cost) {
         case 1: return [UIColor colorWithRed:0.62 green:0.65 blue:0.70 alpha:1];
@@ -129,55 +135,74 @@ UIColor *TFTTierColor(NSString *t) {
 @implementation TFTUnitTile
 
 + (CGSize)sizeForSide:(CGFloat)side fontSize:(CGFloat)fs {
-    CGFloat itemSide = floor(side / 3.0);
-    return CGSizeMake(side, 12 + side + itemSide + 2 + ceil(fs * 1.3));
+    (void)fs;
+    CGFloat itemSide = floor((side - 4) / 3.0);
+    return CGSizeMake(side, 7 + side + 4 + itemSide);
 }
 
+// Ô tướng gọn kiểu lolchess: sao trên đỉnh, tên nằm trong ảnh, 3 món đồ ngay dưới.
 - (instancetype)initWithUnit:(TFTMetaUnit *)u side:(CGFloat)side fontSize:(CGFloat)fs {
     CGSize sz = [TFTUnitTile sizeForSide:side fontSize:fs];
     if ((self = [super initWithFrame:CGRectMake(0, 0, sz.width, sz.height)])) {
-        UILabel *stars = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, side, 12)];
-        stars.textAlignment = NSTextAlignmentCenter;
-        stars.font = [UIFont systemFontOfSize:10 weight:UIFontWeightBold];
-        stars.textColor = u.star >= 3 ? [UIColor colorWithRed:1 green:0.82 blue:0.25 alpha:1] : [UIColor colorWithWhite:0.75 alpha:1];
-        NSMutableString *st = [NSMutableString string];
-        for (NSInteger i = 0; i < MIN(u.star, 4); i++) [st appendString:@"★"];
-        stars.text = st;
-        [self addSubview:stars];
-
-        UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake(0, 12, side, side)];
+        UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake(0, 7, side, side)];
         iv.contentMode = UIViewContentModeScaleAspectFill;
         iv.clipsToBounds = YES;
-        iv.layer.cornerRadius = 8;
-        iv.layer.borderWidth = 2.5;
+        iv.layer.cornerRadius = side * 0.18;
+        iv.layer.cornerCurve = kCACornerCurveContinuous;
+        iv.layer.borderWidth = 2;
         iv.layer.borderColor = TFTCostColor(u.cost).CGColor;
-        iv.backgroundColor = [UIColor colorWithWhite:0.18 alpha:1];
+        iv.backgroundColor = [UIColor colorWithWhite:0.16 alpha:1];
         [TFTImageLoader loadURL:u.imageURL into:iv];
         [self addSubview:iv];
         _portrait = iv;
 
-        CGFloat itemSide = floor(side / 3.0);
-        CGFloat y = 12 + side + 1;
+        // tên trên dải tối mờ ở đáy ảnh
+        CGFloat bandH = MAX(14, side * 0.28);
+        CAGradientLayer *shade = [CAGradientLayer layer];
+        shade.frame = CGRectMake(0, side - bandH * 1.4, side, bandH * 1.4);
+        shade.colors = @[(id)[UIColor colorWithWhite:0 alpha:0].CGColor, (id)[UIColor colorWithWhite:0 alpha:0.78].CGColor];
+        [iv.layer addSublayer:shade];
+        UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(2, side - bandH, side - 4, bandH - 1)];
+        name.text = u.name;
+        name.font = TFTRoundedFont(MAX(9, MIN(13, side * 0.2)), UIFontWeightBold);
+        name.textColor = UIColor.whiteColor;
+        name.textAlignment = NSTextAlignmentCenter;
+        name.adjustsFontSizeToFitWidth = YES;
+        name.minimumScaleFactor = 0.6;
+        [iv addSubview:name];
+
+        if (u.star >= 2) {
+            NSMutableString *st = [NSMutableString string];
+            for (NSInteger i = 0; i < MIN(u.star, 4); i++) [st appendString:@"★"];
+            UILabel *stars = [UILabel new];
+            stars.text = st;
+            stars.font = [UIFont systemFontOfSize:9 weight:UIFontWeightHeavy];
+            stars.textColor = u.star >= 3 ? [UIColor colorWithRed:1 green:0.84 blue:0.3 alpha:1] : [UIColor colorWithWhite:0.92 alpha:1];
+            stars.textAlignment = NSTextAlignmentCenter;
+            stars.backgroundColor = [UIColor colorWithRed:0.08 green:0.09 blue:0.13 alpha:0.95];
+            stars.layer.cornerRadius = 6;
+            stars.layer.borderWidth = 1;
+            stars.layer.borderColor = TFTCostColor(u.cost).CGColor;
+            stars.clipsToBounds = YES;
+            CGFloat sw = 8 + 9 * st.length;
+            stars.frame = CGRectMake((side - sw) / 2, 0, sw, 13);
+            [self addSubview:stars];
+        }
+
+        CGFloat itemSide = floor((side - 4) / 3.0);
+        CGFloat y = 7 + side + 4;
         NSUInteger n = MIN(u.items.count, 3);
-        CGFloat x0 = (side - n * itemSide) / 2.0;
+        CGFloat x0 = (side - n * itemSide - (n > 0 ? (n - 1) * 2 : 0)) / 2.0;
         for (NSUInteger i = 0; i < n; i++) {
-            UIImageView *it = [[UIImageView alloc] initWithFrame:CGRectMake(x0 + i * itemSide, y, itemSide - 1, itemSide - 1)];
+            UIImageView *it = [[UIImageView alloc] initWithFrame:CGRectMake(x0 + i * (itemSide + 2), y, itemSide, itemSide)];
             it.contentMode = UIViewContentModeScaleAspectFill;
             it.clipsToBounds = YES;
-            it.layer.cornerRadius = 3;
-            it.backgroundColor = [UIColor colorWithWhite:0.25 alpha:1];
+            it.layer.cornerRadius = 4;
+            it.layer.cornerCurve = kCACornerCurveContinuous;
+            it.backgroundColor = [UIColor colorWithWhite:0.22 alpha:1];
             [TFTImageLoader loadURL:u.items[i].imageURL into:it];
             [self addSubview:it];
         }
-
-        UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(-4, y + itemSide + 1, side + 8, ceil(fs * 1.3))];
-        name.text = u.name;
-        name.font = [UIFont systemFontOfSize:fs weight:UIFontWeightMedium];
-        name.textColor = UIColor.labelColor;
-        name.textAlignment = NSTextAlignmentCenter;
-        name.adjustsFontSizeToFitWidth = YES;
-        name.minimumScaleFactor = 0.55;
-        [self addSubview:name];
         self.isAccessibilityElement = YES;
         self.accessibilityLabel = u.name;
     }
@@ -226,7 +251,7 @@ UIColor *TFTTierColor(NSString *t) {
         NSUInteger inRow = MIN(perRow, n - r * perRow);
         CGFloat rowW = inRow * tile.width + (inRow - 1) * gap;
         TFTUnitTile *t = [[TFTUnitTile alloc] initWithUnit:_units[i] side:side fontSize:_fontSize];
-        t.frame = CGRectMake((w - rowW) / 2.0 + c * (tile.width + gap), r * (tile.height + 6), tile.width, tile.height);
+        t.frame = CGRectMake((w - rowW) / 2.0 + c * (tile.width + gap), r * (tile.height + 10), tile.width, tile.height);
         if ([_highlightNames containsObject:_units[i].name]) {
             t.portrait.layer.shadowColor = UIColor.systemGreenColor.CGColor;
             UILabel *badge = [[UILabel alloc] initWithFrame:CGRectMake(side - 18, 12, 18, 16)];
@@ -241,7 +266,7 @@ UIColor *TFTTierColor(NSString *t) {
         }
         [self addSubview:t];
     }
-    _h.constant = rows * tile.height + (rows - 1) * 6;
+    _h.constant = rows * tile.height + (rows - 1) * 10;
 }
 @end
 
@@ -261,13 +286,17 @@ UIColor *TFTTierColor(NSString *t) {
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         _fontSize = 17;
-        self.backgroundColor = UIColor.secondarySystemBackgroundColor;
-        self.layer.cornerRadius = 14;
+        self.backgroundColor = [UIColor colorWithRed:0.09 green:0.10 blue:0.15 alpha:1];
+        self.layer.cornerRadius = 18;
+        self.layer.cornerCurve = kCACornerCurveContinuous;
+        self.layer.borderWidth = 1;
+        self.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.08].CGColor;
 
         _tierBadge = [UILabel new];
         _tierBadge.textAlignment = NSTextAlignmentCenter;
         _tierBadge.textColor = UIColor.blackColor;
-        _tierBadge.layer.cornerRadius = 6;
+        _tierBadge.layer.cornerRadius = 8;
+        _tierBadge.layer.cornerCurve = kCACornerCurveContinuous;
         _tierBadge.clipsToBounds = YES;
         _tierBadge.translatesAutoresizingMaskIntoConstraints = NO;
         [_tierBadge setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
@@ -323,10 +352,10 @@ UIColor *TFTTierColor(NSString *t) {
 }
 
 - (void)applyFonts {
-    _title.font = [UIFont systemFontOfSize:_fontSize weight:UIFontWeightBold];
-    _tierBadge.font = [UIFont systemFontOfSize:_fontSize - 2 weight:UIFontWeightHeavy];
-    _subtitle.font = [UIFont systemFontOfSize:MAX(13, _fontSize - 4) weight:UIFontWeightRegular];
-    _detail.font = [UIFont systemFontOfSize:MAX(13, _fontSize - 4) weight:UIFontWeightRegular];
+    _title.font = TFTRoundedFont(_fontSize, UIFontWeightBold);
+    _tierBadge.font = TFTRoundedFont(_fontSize - 3, UIFontWeightHeavy);
+    _subtitle.font = TFTRoundedFont(MAX(13, _fontSize - 5), UIFontWeightMedium);
+    _detail.font = TFTRoundedFont(MAX(13, _fontSize - 4), UIFontWeightRegular);
 }
 
 - (void)showPlaceholder:(NSString *)text {
@@ -405,10 +434,10 @@ UIColor *TFTTierColor(NSString *t) {
         CGFloat rowW = inRow * tile.width + (inRow - 1) * gap;
         CGFloat x0 = (w - rowW) / 2.0;
         TFTUnitTile *t = [[TFTUnitTile alloc] initWithUnit:_comp.units[i] side:side fontSize:nameFont];
-        t.frame = CGRectMake(x0 + c * (tile.width + gap), r * (tile.height + 6), tile.width, tile.height);
+        t.frame = CGRectMake(x0 + c * (tile.width + gap), r * (tile.height + 10), tile.width, tile.height);
         [_unitsBox addSubview:t];
     }
-    _unitsHeight.constant = rows * tile.height + (rows - 1) * 6;
+    _unitsHeight.constant = rows * tile.height + (rows - 1) * 10;
 }
 @end
 
@@ -482,7 +511,7 @@ UIColor *TFTTierColor(NSString *t) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = _browse ? TFTL(@"Đội hình meta", @"Meta comps") : TFTL(@"Chọn đội hình meta", @"Pick a meta comp");
+    self.navigationItem.title = _browse ? TFTL(@"Đội hình meta", @"Meta comps") : TFTL(@"Chọn đội hình meta", @"Pick a meta comp");
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 230;

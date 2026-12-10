@@ -408,8 +408,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"TFT Coach";
-    self.tabBarItem.title = @"HUD & AI";
+    self.navigationItem.title = @"TFT Coach";
     self.view.backgroundColor = UIColor.systemBackgroundColor;
 
     UIBarButtonItem *smaller = [[UIBarButtonItem alloc] initWithTitle:@"A−" style:UIBarButtonItemStylePlain target:self action:@selector(fontSmaller)];
@@ -499,6 +498,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     UILabel *compTitle = [self sectionLabel:TFTL(@"Đội hình đang theo", @"Comp you're following")];
     [_stack addArrangedSubview:compTitle];
     _compCard = [TFTCompCardView new];
+    _compCard.compact = YES;
     UITapGestureRecognizer *tapCard = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openCoach)];
     [_compCard addGestureRecognizer:tapCard];
     [_stack addArrangedSubview:_compCard];

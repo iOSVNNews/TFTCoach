@@ -345,9 +345,9 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     [[UIBezierPath bezierPathWithRect:bounds] fill];
     CGFloat p = MAX(8, w * 0.03);
     CGFloat fs = MAX(11, MIN(h / 14.0, w / 24));
-    UIFont *bold = [UIFont systemFontOfSize:fs weight:UIFontWeightBold];
-    UIFont *med = [UIFont systemFontOfSize:fs * 0.92 weight:UIFontWeightSemibold];
-    UIFont *small = [UIFont systemFontOfSize:fs * 0.78 weight:UIFontWeightRegular];
+    UIFont *bold = TFTRoundedFont(fs, UIFontWeightBold);
+    UIFont *med = TFTRoundedFont(fs * 0.92, UIFontWeightSemibold);
+    UIFont *small = TFTRoundedFont(fs * 0.78, UIFontWeightMedium);
     UIColor *gold = [UIColor colorWithRed:0.97 green:0.80 blue:0.36 alpha:1];
     UIColor *cyan = [UIColor colorWithRed:0.55 green:0.85 blue:1.0 alpha:1];
     UIColor *dim = [UIColor colorWithRed:0.62 green:0.67 blue:0.75 alpha:1];
@@ -489,7 +489,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
 - (UILabel *)label:(CGFloat)size weight:(UIFontWeight)w color:(UIColor *)c {
     UILabel *l = [UILabel new];
     l.numberOfLines = 0;
-    l.font = [UIFont systemFontOfSize:size weight:w];
+    l.font = TFTRoundedFont(size, w);
     l.textColor = c;
     return l;
 }
