@@ -118,6 +118,16 @@ def build(name, with_model):
     shutil.rmtree(os.path.dirname(os.path.dirname(app)), ignore_errors=True)
     os.makedirs(app)
     shutil.copy2(BIN, f"{app}/TFTCoach")
+    # Font Open Sans (SIL OFL) cho giao diện
+    font_dir = os.path.join(os.path.dirname(os.path.abspath(__file__)), "assets", "fonts")
+    fonts = []
+    if os.path.isdir(font_dir):
+        os.makedirs(f"{app}/Fonts", exist_ok=True)
+        for fn in sorted(os.listdir(font_dir)):
+            if fn.endswith(".ttf") or fn == "OFL.txt":
+                shutil.copy2(os.path.join(font_dir, fn), f"{app}/Fonts/{fn}")
+                if fn.endswith(".ttf"):
+                    fonts.append(f"Fonts/{fn}")
     os.chmod(f"{app}/TFTCoach", 0o755)
     for fname, px in [("AppIcon60x60@2x.png", 120), ("AppIcon60x60@3x.png", 180), ("AppIcon76x76@2x~ipad.png", 152), ("AppIcon83.5x83.5@2x~ipad.png", 167)]:
         icon(px).save(f"{app}/{fname}")
@@ -146,6 +156,7 @@ def build(name, with_model):
         "UIFileSharingEnabled": True,
         "LSSupportsOpeningDocumentsInPlace": True,
         "CFBundleIcons": {"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["AppIcon60x60"]}},
+        "UIAppFonts": fonts,
         "CFBundleIcons~ipad": {"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["AppIcon60x60", "AppIcon76x76", "AppIcon83.5x83.5"]}},
     }
     with open(f"{app}/Info.plist", "wb") as fh:

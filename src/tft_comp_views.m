@@ -213,9 +213,13 @@ void TFTAddPressAnimation(UIControl *control) {
 }
 
 UIFont *TFTRoundedFont(CGFloat size, UIFontWeight weight) {
-    UIFont *f = [UIFont systemFontOfSize:size weight:weight];
-    UIFontDescriptor *d = [f.fontDescriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded];
-    return d ? [UIFont fontWithDescriptor:d size:size] : f;
+    // Open Sans (đóng gói trong app), thiếu thì dùng font hệ thống.
+    NSString *name = weight >= UIFontWeightHeavy ? @"OpenSans-ExtraBold"
+                   : weight >= UIFontWeightBold ? @"OpenSans-Bold"
+                   : weight >= UIFontWeightMedium ? @"OpenSans-SemiBold"
+                   : @"OpenSans-Regular";
+    UIFont *f = [UIFont fontWithName:name size:size];
+    return f ?: [UIFont systemFontOfSize:size weight:weight];
 }
 
 UIColor *TFTCostColor(NSInteger cost) {
@@ -289,7 +293,7 @@ UIColor *TFTTierColor(NSString *t) {
             for (NSInteger i = 0; i < MIN(u.star, 4); i++) [st appendString:@"★"];
             UILabel *stars = [UILabel new];
             stars.text = st;
-            stars.font = [UIFont systemFontOfSize:9 weight:UIFontWeightHeavy];
+            stars.font = TFTRoundedFont(9, UIFontWeightHeavy);
             stars.textColor = u.star >= 3 ? [UIColor colorWithRed:1 green:0.84 blue:0.3 alpha:1] : [UIColor colorWithWhite:0.92 alpha:1];
             stars.textAlignment = NSTextAlignmentCenter;
             stars.backgroundColor = [UIColor colorWithRed:0.08 green:0.09 blue:0.13 alpha:0.95];
@@ -382,7 +386,7 @@ UIColor *TFTTierColor(NSString *t) {
             UILabel *badge = [[UILabel alloc] initWithFrame:CGRectMake(side - 18, 12, 18, 16)];
             badge.text = @"+";
             badge.textAlignment = NSTextAlignmentCenter;
-            badge.font = [UIFont systemFontOfSize:14 weight:UIFontWeightHeavy];
+            badge.font = TFTRoundedFont(14, UIFontWeightHeavy);
             badge.textColor = UIColor.whiteColor;
             badge.backgroundColor = UIColor.systemGreenColor;
             badge.layer.cornerRadius = 5;
@@ -763,7 +767,7 @@ static NSArray *StyleColors(NSString *style) {
 
     if (_browse) {
         UIBarButtonItem *lang = [[UIBarButtonItem alloc] initWithTitle:TFTL(@"EN", @"VI") style:UIBarButtonItemStylePlain target:self action:@selector(toggleLanguage)];
-        [lang setTitleTextAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:19 weight:UIFontWeightBold]} forState:UIControlStateNormal];
+        [lang setTitleTextAttributes:@{NSFontAttributeName: TFTRoundedFont(19, UIFontWeightBold)} forState:UIControlStateNormal];
         self.navigationItem.rightBarButtonItem = lang;
     } else {
         self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
@@ -779,12 +783,12 @@ static NSArray *StyleColors(NSString *style) {
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 96)];
     _seg = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Tất cả", @"All"), @"lolchess.gg", @"MetaTFT"]];
     _seg.selectedSegmentIndex = 0;
-    [_seg setTitleTextAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:MIN(18, _fontSize - 3) weight:UIFontWeightSemibold]} forState:UIControlStateNormal];
+    [_seg setTitleTextAttributes:@{NSFontAttributeName: TFTRoundedFont(MIN(18, _fontSize - 3), UIFontWeightSemibold)} forState:UIControlStateNormal];
     [_seg addTarget:self action:@selector(reload) forControlEvents:UIControlEventValueChanged];
     _seg.translatesAutoresizingMaskIntoConstraints = NO;
     _headerLabel = [UILabel new];
     _headerLabel.numberOfLines = 2;
-    _headerLabel.font = [UIFont systemFontOfSize:MAX(13, _fontSize - 5)];
+    _headerLabel.font = TFTRoundedFont(MAX(13, _fontSize - 5), UIFontWeightRegular);
     _headerLabel.textColor = UIColor.secondaryLabelColor;
     _headerLabel.translatesAutoresizingMaskIntoConstraints = NO;
     [header addSubview:_seg];
@@ -887,8 +891,8 @@ static NSArray *StyleColors(NSString *style) {
     UIListContentConfiguration *cfg = [UIListContentConfiguration subtitleCellConfiguration];
     cfg.text = [NSString stringWithUTF8String:p->name] ?: @"";
     cfg.secondaryText = [NSString stringWithUTF8String:p->style_label] ?: @"";
-    cfg.textProperties.font = [UIFont systemFontOfSize:_fontSize - 2 weight:UIFontWeightSemibold];
-    cfg.secondaryTextProperties.font = [UIFont systemFontOfSize:MAX(13, _fontSize - 5)];
+    cfg.textProperties.font = TFTRoundedFont(_fontSize - 2, UIFontWeightSemibold);
+    cfg.secondaryTextProperties.font = TFTRoundedFont(MAX(13, _fontSize - 5), UIFontWeightRegular);
     cell.contentConfiguration = cfg;
     NSString *pid = [@"preset:" stringByAppendingString:[NSString stringWithUTF8String:p->id] ?: @""];
     cell.accessoryType = [pid isEqualToString:_selectedId] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;

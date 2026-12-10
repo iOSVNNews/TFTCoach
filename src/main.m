@@ -292,6 +292,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     BOOL _autoAI;
     BOOL _autoAIRunning;
     UIButton *_autoAIButton;
+    TFTGameStatePanel *_statePanel;
     UISegmentedControl *_aiSeg;
     UIStackView *_autoBox;
     UILabel *_autoInfo;
@@ -486,6 +487,13 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     _pip.onRestore = ^{ dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [weakPiP openCoach]; }); };
     _hudPreview.onImagesLoaded = ^{ [weakPiP.pipRef refreshFrame]; };
 
+    // Ván của bạn: nhập nhanh vòng, cấp, vàng, máu, tướng (iOS không cho app đọc dữ liệu từ game khác)
+    [_stack addArrangedSubview:[self sectionLabel:TFTL(@"Ván của bạn", @"Your game")]];
+    _statePanel = [TFTGameStatePanel new];
+    __weak typeof(self) weakPanel = self;
+    _statePanel.onChange = ^{ [weakPanel quickStateChanged]; };
+    [_stack addArrangedSubview:_statePanel];
+
     _pipButton = [self gridButton:TFTL(@"HUD nổi", @"Floating HUD") icon:@"rectangle.on.rectangle" action:@selector(togglePiP)];
     _alertButton = [self gridButton:(_alertsEnabled ? TFTL(@"Báo: Bật", @"Alerts: On") : TFTL(@"Báo: Tắt", @"Alerts: Off"))
                                icon:(_alertsEnabled ? @"bell.fill" : @"bell.slash.fill")
@@ -559,7 +567,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     _inputHeight.active = YES;
     UIToolbar *bar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
     UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithTitle:TFTL(@"Xong", @"Done") style:UIBarButtonItemStyleDone target:self action:@selector(hideKeyboard)];
-    [done setTitleTextAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:20 weight:UIFontWeightSemibold]} forState:UIControlStateNormal];
+    [done setTitleTextAttributes:@{NSFontAttributeName: TFTRoundedFont(20, UIFontWeightSemibold)} forState:UIControlStateNormal];
     bar.items = @[[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil], done];
     [bar sizeToFit];
     _input.inputAccessoryView = bar;
@@ -780,7 +788,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
             l.font = [self font:(title ? _fontSize + 2 : _fontSize - 2) bold:title];
         } else if ([v isKindOfClass:[UITextView class]]) {
             UITextView *t = (UITextView *)v;
-            if (t == _answer) t.font = [UIFont systemFontOfSize:_fontSize + 1 weight:UIFontWeightMedium];
+            if (t == _answer) t.font = TFTRoundedFont(_fontSize + 1, UIFontWeightMedium);
             else if (t == _think) t.font = [self font:_fontSize - 3 bold:NO];
             else t.font = [self font:_fontSize bold:NO];
         }
@@ -862,7 +870,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
             [toast.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-16],
         ]];
     }
-    toast.font = [UIFont systemFontOfSize:MAX(15, _fontSize - 3) weight:UIFontWeightSemibold];
+    toast.font = TFTRoundedFont(MAX(15, _fontSize - 3), UIFontWeightSemibold);
     NSMutableAttributedString *ta = [TFTRichText([NSString stringWithFormat:@"\n%@\n", s], toast.font, UIColor.whiteColor) mutableCopy];
     toast.attributedText = ta;
     [self.view bringSubviewToFront:toast];
@@ -1278,14 +1286,30 @@ static bool OnPiece(const char *utf8, void *user) {
     }
 }
 
+- (void)quickStateChanged {
+    if (_mode != TFTModePlan) { _mode = TFTModePlan; [self rebuildModeMenu]; }
+    _input.text = [_statePanel stateTextWithComp:_selectedComp];
+    [NSUserDefaults.standardUserDefaults setObject:_input.text ?: @"" forKey:[self inputKey]];
+    _hudLevel = 0;
+    [self refreshHUDFromState];
+}
+
+- (void)updatePanelUnits {
+    NSMutableArray *u = [NSMutableArray arrayWithArray:_selectedComp.units ?: @[]];
+    for (NSNumber *L in @[@4, @5, @6, @7, @8, @9]) [u addObjectsFromArray:[_guide boardForLevel:L.integerValue]];
+    [_statePanel setUnits:u];
+}
+
 - (void)loadGuide {
     if (!_selectedComp) { _guide = nil; [self refreshHUDFromState]; return; }
     TFTMetaComp *comp = _selectedComp;
     _guide = [TFTMetaStore.shared fallbackGuideForComp:comp];
+    [self updatePanelUnits];
     [self refreshHUDFromState];
     [TFTMetaStore.shared loadGuideForComp:comp done:^(TFTCompGuide *g) {
         if (self->_selectedComp != comp) return;
         self->_guide = g;
+        [self updatePanelUnits];
         [self refreshHUDFromState];
     }];
 }
@@ -1730,7 +1754,7 @@ static bool OnPiece(const char *utf8, void *user) {
     UINavigationBar.appearance.scrollEdgeAppearance = navApp;
     UINavigationBar.appearance.tintColor = [UIColor colorWithRed:1.0 green:0.80 blue:0.35 alpha:1];
     if (@available(iOS 15.0, *)) tabs.tabBar.scrollEdgeAppearance = tabApp;
-    NSDictionary *attrs = @{NSFontAttributeName: [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold]};
+    NSDictionary *attrs = @{NSFontAttributeName: TFTRoundedFont(14, UIFontWeightSemibold)};
     for (UIViewController *vc in tabs.viewControllers) [vc.tabBarItem setTitleTextAttributes:attrs forState:UIControlStateNormal];
     self.window.rootViewController = tabs;
     [coach loadViewIfNeeded];   // nạp model, HUD, PiP, nút nổi ngay từ đầu

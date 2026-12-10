@@ -300,7 +300,7 @@ void TFTDrawHexBoard(NSArray<TFTMetaUnit *> *units, CGRect rect) {
                 NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new];
                 ps.alignment = NSTextAlignmentCenter;
                 ps.lineBreakMode = NSLineBreakByTruncatingTail;
-                [u.name drawInRect:CGRectInset(band, 2, 0) withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:MAX(8, W * 0.17) weight:UIFontWeightBold],
+                [u.name drawInRect:CGRectInset(band, 2, 0) withAttributes:@{NSFontAttributeName: TFTRoundedFont(MAX(8, W * 0.17), UIFontWeightBold),
                                                                             NSForegroundColorAttributeName: UIColor.whiteColor, NSParagraphStyleAttributeName: ps}];
             }
             CGContextRestoreGState(ctx);
@@ -313,7 +313,7 @@ void TFTDrawHexBoard(NSArray<TFTMetaUnit *> *units, CGRect rect) {
                 ps.alignment = NSTextAlignmentCenter;
                 NSShadow *sh = [NSShadow new]; sh.shadowColor = UIColor.blackColor; sh.shadowBlurRadius = 2;
                 [stars drawInRect:CGRectMake(cx - W / 2, cy - r - W * 0.06, W, W * 0.3)
-                   withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:MAX(7, W * 0.2) weight:UIFontWeightHeavy],
+                   withAttributes:@{NSFontAttributeName: TFTRoundedFont(MAX(7, W * 0.2), UIFontWeightHeavy),
                                     NSForegroundColorAttributeName: gold, NSParagraphStyleAttributeName: ps, NSShadowAttributeName: sh}];
             }
             NSUInteger ni = MIN(u.items.count, 3);
@@ -651,7 +651,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     BOOL isFollowed = [followed isEqualToString:_comp.compId];
     UIBarButtonItem *follow = [[UIBarButtonItem alloc] initWithTitle:isFollowed ? TFTL(@"✓ Đang theo", @"✓ Following") : TFTL(@"Theo đội này", @"Follow")
                                                                style:UIBarButtonItemStyleDone target:self action:@selector(followTapped:)];
-    [follow setTitleTextAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:18 weight:UIFontWeightBold]} forState:UIControlStateNormal];
+    [follow setTitleTextAttributes:@{NSFontAttributeName: TFTRoundedFont(18, UIFontWeightBold)} forState:UIControlStateNormal];
     self.navigationItem.rightBarButtonItem = follow;
     if (self.navigationController.viewControllers.firstObject == self) {
         self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(closeTapped)];
@@ -688,7 +688,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     // Theo cấp
     [_stack addArrangedSubview:[self section:TFTL(@"Đội hình theo cấp", @"Board by level") icon:@"square.grid.3x3.fill" color:[UIColor colorWithRed:1 green:0.8 blue:0.35 alpha:1]]];
     _levelSeg = [[UISegmentedControl alloc] initWithItems:@[@"Lv5", @"Lv6", @"Lv7", @"Lv8", @"Lv9", @"Lv10"]];
-    [_levelSeg setTitleTextAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:MIN(20, _fs - 1) weight:UIFontWeightBold]} forState:UIControlStateNormal];
+    [_levelSeg setTitleTextAttributes:@{NSFontAttributeName: TFTRoundedFont(MIN(20, _fs - 1), UIFontWeightBold)} forState:UIControlStateNormal];
     [_levelSeg.heightAnchor constraintEqualToConstant:46].active = YES;
     _levelSeg.selectedSegmentIndex = _level - 5;
     [_levelSeg addTarget:self action:@selector(levelChanged) forControlEvents:UIControlEventValueChanged];
@@ -822,7 +822,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     c.showsActivityIndicator = _aiBusy;
     c.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *in) {
         NSMutableDictionary *m = [in mutableCopy];
-        m[NSFontAttributeName] = [UIFont systemFontOfSize:MIN(21, self->_fs) weight:UIFontWeightBold];
+        m[NSFontAttributeName] = TFTRoundedFont(MIN(21, self->_fs), UIFontWeightBold);
         return m;
     };
     _aiButton.configuration = c;
@@ -1094,6 +1094,283 @@ static NSString *RarityName(NSString *r) {
         if (text.length) me->_aiText.text = text;
         if (done) { me->_aiBusy = NO; [me reloadGuide]; }
     });
+}
+@end
+
+
+#pragma mark - Game state panel
+
+static NSArray<NSString *> *AllRounds(void) {
+    static NSArray *r;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        NSMutableArray *a = [NSMutableArray array];
+        for (int i = 1; i <= 4; i++) [a addObject:[NSString stringWithFormat:@"1-%d", i]];
+        for (int st = 2; st <= 7; st++) for (int i = 1; i <= 7; i++) [a addObject:[NSString stringWithFormat:@"%d-%d", st, i]];
+        r = a;
+    });
+    return r;
+}
+
+@implementation TFTGameStatePanel {
+    UILabel *_roundL, *_levelL, *_goldL, *_hpL;
+    UISegmentedControl *_listSeg;
+    UIView *_unitsBox;
+    NSLayoutConstraint *_unitsH;
+    NSArray<TFTMetaUnit *> *_units;
+    NSMutableDictionary<NSString *, NSNumber *> *_board, *_bench, *_shop;   // tên → sao (shop: 1)
+    CGFloat _laidW;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+        NSDictionary *st = [ud dictionaryForKey:@"quickState"];
+        _stageIndex = st ? [st[@"r"] integerValue] : [AllRounds() indexOfObject:@"2-1"];
+        _level = st ? [st[@"l"] integerValue] : 4;
+        _gold = st ? [st[@"g"] integerValue] : 10;
+        _hp = st ? [st[@"h"] integerValue] : 100;
+        _board = [st[@"b"] mutableCopy] ?: [NSMutableDictionary dictionary];
+        _bench = [st[@"c"] mutableCopy] ?: [NSMutableDictionary dictionary];
+        _shop = [st[@"s"] mutableCopy] ?: [NSMutableDictionary dictionary];
+
+        self.backgroundColor = [UIColor colorWithRed:0.11 green:0.11 blue:0.15 alpha:1];
+        self.layer.cornerRadius = 14;
+        self.layer.cornerCurve = kCACornerCurveContinuous;
+
+        UIStackView *col = [UIStackView new];
+        col.axis = UILayoutConstraintAxisVertical;
+        col.spacing = 10;
+        col.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:col];
+        [NSLayoutConstraint activateConstraints:@[
+            [col.topAnchor constraintEqualToAnchor:self.topAnchor constant:12],
+            [col.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-12],
+            [col.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:12],
+            [col.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-12],
+        ]];
+        UIStackView *r1 = [self rowWith:@[[self stepper:TFTL(@"Vòng", @"Round") label:&_roundL minus:@selector(roundDown) plus:@selector(roundUp) minus10:nil plus10:nil],
+                                          [self stepper:TFTL(@"Cấp", @"Level") label:&_levelL minus:@selector(levelDown) plus:@selector(levelUp) minus10:nil plus10:nil]]];
+        UIStackView *r2 = [self rowWith:@[[self stepper:TFTL(@"Vàng", @"Gold") label:&_goldL minus:@selector(goldDown) plus:@selector(goldUp) minus10:@selector(goldDown10) plus10:@selector(goldUp10)],
+                                          [self stepper:TFTL(@"Máu", @"HP") label:&_hpL minus:@selector(hpDown) plus:@selector(hpUp) minus10:nil plus10:nil]]];
+        [col addArrangedSubview:r1];
+        [col addArrangedSubview:r2];
+
+        _listSeg = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Trên sàn", @"Board"), TFTL(@"Hàng chờ", @"Bench"), @"Shop"]];
+        _listSeg.selectedSegmentIndex = 0;
+        [_listSeg setTitleTextAttributes:@{NSFontAttributeName: TFTRoundedFont(14, UIFontWeightSemibold)} forState:UIControlStateNormal];
+        [_listSeg addTarget:self action:@selector(listChanged) forControlEvents:UIControlEventValueChanged];
+        [col addArrangedSubview:_listSeg];
+        UILabel *hint = [UILabel new];
+        hint.text = TFTL(@"Chạm ảnh để thêm/bỏ · giữ lâu để đổi sao", @"Tap to add/remove · long-press to change stars");
+        hint.font = TFTRoundedFont(12, UIFontWeightRegular);
+        hint.textColor = [UIColor colorWithWhite:0.55 alpha:1];
+        [col addArrangedSubview:hint];
+        _unitsBox = [UIView new];
+        _unitsH = [_unitsBox.heightAnchor constraintEqualToConstant:10];
+        _unitsH.active = YES;
+        [col addArrangedSubview:_unitsBox];
+        [self refreshLabels];
+    }
+    return self;
+}
+
+- (UIStackView *)rowWith:(NSArray *)views {
+    UIStackView *r = [[UIStackView alloc] initWithArrangedSubviews:views];
+    r.distribution = UIStackViewDistributionFillEqually;
+    r.spacing = 10;
+    return r;
+}
+
+- (UIButton *)miniButton:(NSString *)title action:(SEL)sel {
+    UIButtonConfiguration *c = [UIButtonConfiguration grayButtonConfiguration];
+    c.title = title;
+    c.cornerStyle = UIButtonConfigurationCornerStyleMedium;
+    c.contentInsets = NSDirectionalEdgeInsetsMake(6, 6, 6, 6);
+    c.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *in) {
+        NSMutableDictionary *m = [in mutableCopy];
+        m[NSFontAttributeName] = TFTRoundedFont(15, UIFontWeightBold);
+        return m;
+    };
+    UIButton *b = [UIButton buttonWithConfiguration:c primaryAction:nil];
+    [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
+    TFTAddPressAnimation(b);
+    [b.widthAnchor constraintGreaterThanOrEqualToConstant:34].active = YES;
+    return b;
+}
+
+- (UIView *)stepper:(NSString *)title label:(UILabel *__strong *)outLabel minus:(SEL)minus plus:(SEL)plus minus10:(SEL)m10 plus10:(SEL)p10 {
+    UILabel *t = [UILabel new];
+    t.text = title;
+    t.font = TFTRoundedFont(12, UIFontWeightSemibold);
+    t.textColor = [UIColor colorWithWhite:0.6 alpha:1];
+    UILabel *v = [UILabel new];
+    v.font = TFTRoundedFont(20, UIFontWeightBold);
+    v.textColor = UIColor.whiteColor;
+    v.textAlignment = NSTextAlignmentCenter;
+    [v setContentCompressionResistancePriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    *outLabel = v;
+    NSMutableArray *items = [NSMutableArray array];
+    if (m10) [items addObject:[self miniButton:@"−10" action:m10]];
+    [items addObject:[self miniButton:@"−" action:minus]];
+    [items addObject:v];
+    [items addObject:[self miniButton:@"+" action:plus]];
+    if (p10) [items addObject:[self miniButton:@"+10" action:p10]];
+    UIStackView *ctl = [[UIStackView alloc] initWithArrangedSubviews:items];
+    ctl.spacing = 4;
+    ctl.alignment = UIStackViewAlignmentCenter;
+    UIStackView *c = [[UIStackView alloc] initWithArrangedSubviews:@[t, ctl]];
+    c.axis = UILayoutConstraintAxisVertical;
+    c.spacing = 4;
+    return c;
+}
+
+- (NSString *)round { NSArray *r = AllRounds(); return r[MIN(MAX(0, _stageIndex), (NSInteger)r.count - 1)]; }
+
+- (void)changed {
+    [self refreshLabels];
+    [self save];
+    [[UISelectionFeedbackGenerator new] selectionChanged];
+    if (self.onChange) self.onChange();
+}
+- (void)roundUp { _stageIndex = MIN(_stageIndex + 1, (NSInteger)AllRounds().count - 1); [self changed]; }
+- (void)roundDown { _stageIndex = MAX(0, _stageIndex - 1); [self changed]; }
+- (void)levelUp { _level = MIN(10, _level + 1); [self changed]; }
+- (void)levelDown { _level = MAX(1, _level - 1); [self changed]; }
+- (void)goldUp { _gold = MIN(200, _gold + 1); [self changed]; }
+- (void)goldDown { _gold = MAX(0, _gold - 1); [self changed]; }
+- (void)goldUp10 { _gold = MIN(200, _gold + 10); [self changed]; }
+- (void)goldDown10 { _gold = MAX(0, _gold - 10); [self changed]; }
+- (void)hpUp { _hp = MIN(100, _hp + 5); [self changed]; }
+- (void)hpDown { _hp = MAX(0, _hp - 5); [self changed]; }
+
+- (void)refreshLabels {
+    _roundL.text = [self round];
+    _levelL.text = [NSString stringWithFormat:@"%ld", (long)_level];
+    _goldL.text = [NSString stringWithFormat:@"%ld", (long)_gold];
+    _hpL.text = [NSString stringWithFormat:@"%ld", (long)_hp];
+}
+
+- (void)save {
+    [NSUserDefaults.standardUserDefaults setObject:@{@"r": @(_stageIndex), @"l": @(_level), @"g": @(_gold), @"h": @(_hp),
+                                                     @"b": _board, @"c": _bench, @"s": _shop} forKey:@"quickState"];
+}
+
+- (NSMutableDictionary *)currentList {
+    return _listSeg.selectedSegmentIndex == 0 ? _board : (_listSeg.selectedSegmentIndex == 1 ? _bench : _shop);
+}
+
+- (void)listChanged { _laidW = 0; [self setNeedsLayout]; }
+
+- (void)setUnits:(NSArray<TFTMetaUnit *> *)units {
+    NSMutableArray *u = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    for (TFTMetaUnit *x in units) if (x.name.length && ![seen containsObject:x.name]) { [seen addObject:x.name]; [u addObject:x]; }
+    [u sortUsingComparator:^NSComparisonResult(TFTMetaUnit *a, TFTMetaUnit *b) {
+        return a.cost < b.cost ? NSOrderedAscending : (a.cost > b.cost ? NSOrderedDescending : [a.name compare:b.name]);
+    }];
+    _units = u;
+    _laidW = 0;
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w = _unitsBox.bounds.size.width;
+    if (w <= 0 || w == _laidW) return;
+    _laidW = w;
+    for (UIView *v in _unitsBox.subviews) [v removeFromSuperview];
+    NSUInteger n = _units.count;
+    if (!n) { _unitsH.constant = 0; return; }
+    CGFloat side = 46, gap = 6;
+    NSUInteger perRow = MAX(1, (NSUInteger)floor((w + gap) / (side + gap)));
+    side = floor((w - gap * (perRow - 1)) / perRow);
+    NSDictionary *list = [self currentList];
+    for (NSUInteger i = 0; i < n; i++) {
+        TFTMetaUnit *u = _units[i];
+        NSUInteger r = i / perRow, c = i % perRow;
+        UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
+        b.frame = CGRectMake(c * (side + gap), r * (side + 18 + gap), side, side + 18);
+        b.tag = (NSInteger)i;
+        UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake(0, 0, side, side)];
+        iv.contentMode = UIViewContentModeScaleAspectFill;
+        iv.clipsToBounds = YES;
+        iv.layer.cornerRadius = 10;
+        iv.layer.cornerCurve = kCACornerCurveContinuous;
+        NSInteger stars = [list[u.name] integerValue];
+        BOOL on = stars > 0;
+        iv.layer.borderWidth = on ? 2.5 : 1;
+        iv.layer.borderColor = on ? TFTCostColor(u.cost).CGColor : [UIColor colorWithWhite:1 alpha:0.12].CGColor;
+        iv.alpha = on ? 1 : 0.45;
+        iv.userInteractionEnabled = NO;
+        [TFTImageLoader loadURL:u.imageURL into:iv];
+        [b addSubview:iv];
+        UILabel *nm = [[UILabel alloc] initWithFrame:CGRectMake(-3, side + 1, side + 6, 16)];
+        nm.text = on && _listSeg.selectedSegmentIndex != 2 ? [NSString stringWithFormat:@"%@ %@", u.name, [@"" stringByPaddingToLength:MIN(3, stars) withString:@"★" startingAtIndex:0]] : u.name;
+        nm.font = TFTRoundedFont(10, on ? UIFontWeightBold : UIFontWeightRegular);
+        nm.textColor = on ? UIColor.whiteColor : [UIColor colorWithWhite:0.55 alpha:1];
+        nm.textAlignment = NSTextAlignmentCenter;
+        nm.adjustsFontSizeToFitWidth = YES;
+        nm.minimumScaleFactor = 0.6;
+        [b addSubview:nm];
+        [b addTarget:self action:@selector(unitTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [b addGestureRecognizer:[[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(unitLongPressed:)]];
+        TFTAddPressAnimation(b);
+        [_unitsBox addSubview:b];
+    }
+    NSUInteger rows = (n + perRow - 1) / perRow;
+    _unitsH.constant = rows * (side + 18) + (rows - 1) * gap;
+}
+
+- (void)unitTapped:(UIButton *)b {
+    TFTMetaUnit *u = _units[(NSUInteger)b.tag];
+    NSMutableDictionary *list = [self currentList];
+    if (list[u.name]) [list removeObjectForKey:u.name];
+    else {
+        list[u.name] = @1;
+        // một tướng không thể vừa trên sàn vừa ở hàng chờ
+        if (list == _board) [_bench removeObjectForKey:u.name];
+        if (list == _bench) [_board removeObjectForKey:u.name];
+    }
+    _laidW = 0;
+    [self setNeedsLayout];
+    [self changed];
+}
+
+- (void)unitLongPressed:(UILongPressGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateBegan) return;
+    TFTMetaUnit *u = _units[(NSUInteger)g.view.tag];
+    NSMutableDictionary *list = [self currentList];
+    if (list == _shop) return;
+    NSInteger st = [list[u.name] integerValue];
+    list[u.name] = @(st >= 3 ? 1 : st + 1);
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
+    _laidW = 0;
+    [self setNeedsLayout];
+    [self changed];
+}
+
+static NSString *ListText(NSDictionary *d, BOOL stars) {
+    NSMutableArray *a = [NSMutableArray array];
+    for (NSString *k in [d.allKeys sortedArrayUsingSelector:@selector(compare:)]) {
+        [a addObject:stars ? [NSString stringWithFormat:@"%@ %ld★", k, (long)[d[k] integerValue]] : k];
+    }
+    return a.count ? [a componentsJoinedByString:@", "] : @"(không)";
+}
+
+- (NSString *)stateTextWithComp:(TFTMetaComp *)comp {
+    NSMutableString *t = [NSMutableString string];
+    [t appendFormat:@"Kế hoạch vòng chuẩn bị: tiết kiệm/lên cấp/roll, mua tướng nào trong shop, bán tướng nào ở hàng chờ.\n"];
+    [t appendFormat:@"Vòng %@. Level %ld, vàng %ld, máu %ld, ra sân tối đa %ld.\n", [self round], (long)_level, (long)_gold, (long)_hp, (long)_level];
+    if (comp) {
+        NSMutableArray *n = [NSMutableArray array];
+        for (TFTMetaUnit *u in comp.units) [n addObject:u.name];
+        [t appendFormat:@"Đội meta: %@ (%@).\n", comp.name, [n componentsJoinedByString:@", "]];
+    }
+    [t appendFormat:@"Trên sàn: %@.\n", ListText(_board, YES)];
+    [t appendFormat:@"Hàng chờ: %@.\n", ListText(_bench, YES)];
+    [t appendFormat:@"Shop: %@.", ListText(_shop, NO)];
+    return t;
 }
 @end
 

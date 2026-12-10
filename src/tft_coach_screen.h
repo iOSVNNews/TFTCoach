@@ -67,6 +67,17 @@ NSString *TFTLevelTips(TFTMetaComp *comp, TFTCompGuide *guide, NSInteger level);
 // Câu hỏi gửi AI cho một cấp.
 NSString *TFTLevelPrompt(TFTMetaComp *comp, TFTCompGuide *guide, NSInteger level);
 
+// Bảng nhập nhanh ván đấu: vòng, cấp, vàng, máu + chạm ảnh tướng để đánh dấu Trên sàn / Hàng chờ / Shop.
+@interface TFTGameStatePanel : UIView
+@property (nonatomic, copy, nullable) void (^onChange)(void);
+@property (nonatomic) NSInteger stageIndex;   // vị trí trong danh sách vòng
+@property (nonatomic) NSInteger level, gold, hp;
+- (void)setUnits:(NSArray<TFTMetaUnit *> *)units;     // tướng của đội đang theo (để chạm chọn)
+- (NSString *)round;                                   // "4-2"
+- (NSString *)stateTextWithComp:(nullable TFTMetaComp *)comp;  // văn bản theo mẫu cho AI + bộ tư vấn
+- (void)save;
+@end
+
 // Nút tròn nổi, kéo được, tự bám mép màn hình.
 @interface TFTFloatingBubble : UIView
 @property (nonatomic, copy, nullable) void (^onTap)(void);
