@@ -2,13 +2,20 @@
 
 @implementation TFTCoachHUDView {
     UILabel *_label;
+    UIView *_cover;
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         _hudFontSize = 12.5;
-        self.backgroundColor = [UIColor colorWithRed:0.06 green:0.08 blue:0.12 alpha:0.86];
-        self.layer.cornerRadius = 11.0;
+        self.backgroundColor = UIColor.blackColor;
+        self.layer.cornerRadius = 12.0;
+        // Lớp phủ đặc che lớp video PiP (nằm bên dưới) để không bị chữ chồng chữ.
+        _cover = [[UIView alloc] initWithFrame:self.bounds];
+        _cover.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _cover.backgroundColor = [UIColor colorWithRed:0.06 green:0.08 blue:0.12 alpha:1.0];
+        _cover.userInteractionEnabled = NO;
+        [self addSubview:_cover];
         self.layer.borderWidth = 1.0;
         self.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:0.14].CGColor;
         self.clipsToBounds = YES;
@@ -140,7 +147,9 @@
     fmt.scale = 1.0;
     fmt.opaque = YES;
     UIGraphicsImageRenderer *renderer = [[UIGraphicsImageRenderer alloc] initWithSize:size format:fmt];
-    NSAttributedString *attr = [TFTCoachHUDView styledHUDFromText:_hudText ?: @"" fontSize:MAX(13.0, size.height / 18.5)];
+    NSUInteger lines = MAX((NSUInteger)1, [_hudText ?: @"" componentsSeparatedByString:@"\n"].count);
+    CGFloat fs = MIN((size.height - 24.0) / (lines * 1.45), size.width / 26.0);
+    NSAttributedString *attr = [TFTCoachHUDView styledHUDFromText:_hudText ?: @"" fontSize:MAX(12.0, fs)];
 
     return [renderer imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
         [[UIColor colorWithRed:0.06 green:0.08 blue:0.12 alpha:1.0] setFill];

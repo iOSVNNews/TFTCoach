@@ -1,0 +1,502 @@
+#import "tft_comp_views.h"
+#import <CommonCrypto/CommonDigest.h>
+#import <objc/runtime.h>
+
+#pragma mark - Image loader
+
+static const void *kURLKey = &kURLKey;
+
+@implementation TFTImageLoader
+
++ (NSCache *)memory {
+    static NSCache *c;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ c = [NSCache new]; c.countLimit = 400; });
+    return c;
+}
+
++ (NSURL *)diskURLFor:(NSString *)url {
+    unsigned char md[CC_SHA1_DIGEST_LENGTH];
+    NSData *d = [url dataUsingEncoding:NSUTF8StringEncoding];
+    CC_SHA1(d.bytes, (CC_LONG)d.length, md);
+    NSMutableString *hex = [NSMutableString string];
+    for (int i = 0; i < CC_SHA1_DIGEST_LENGTH; i++) [hex appendFormat:@"%02x", md[i]];
+    NSURL *caches = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
+    NSURL *dir = [caches URLByAppendingPathComponent:@"tft_images" isDirectory:YES];
+    [NSFileManager.defaultManager createDirectoryAtURL:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return [dir URLByAppendingPathComponent:hex];
+}
+
++ (void)loadURL:(NSString *)url into:(UIImageView *)iv {
+    objc_setAssociatedObject(iv, kURLKey, url, OBJC_ASSOCIATION_COPY_NONATOMIC);
+    iv.image = nil;
+    if (!url.length) return;
+    UIImage *hit = [[self memory] objectForKey:url];
+    if (hit) { iv.image = hit; return; }
+    __weak UIImageView *weakIV = iv;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSURL *disk = [self diskURLFor:url];
+        NSData *data = [NSData dataWithContentsOfURL:disk];
+        UIImage *img = data ? [UIImage imageWithData:data] : nil;
+        void (^apply)(UIImage *) = ^(UIImage *im) {
+            if (!im) return;
+            [[self memory] setObject:im forKey:url];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                UIImageView *v = weakIV;
+                if (v && [objc_getAssociatedObject(v, kURLKey) isEqualToString:url]) v.image = im;
+            });
+        };
+        if (img) { apply(img); return; }
+        NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
+        [req setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148" forHTTPHeaderField:@"User-Agent"];
+        [req setValue:@"image/png,image/jpeg,image/webp,*/*" forHTTPHeaderField:@"Accept"];
+        [[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+            (void)r; (void)e;
+            UIImage *im = d ? [UIImage imageWithData:d] : nil;
+            if (im) [d writeToURL:disk atomically:YES];
+            apply(im);
+        }] resume];
+    });
+}
+@end
+
+#pragma mark - Colors
+
+static UIColor *CostColor(NSInteger cost) {
+    switch (cost) {
+        case 1: return [UIColor colorWithRed:0.62 green:0.65 blue:0.70 alpha:1];
+        case 2: return [UIColor colorWithRed:0.20 green:0.78 blue:0.42 alpha:1];
+        case 3: return [UIColor colorWithRed:0.22 green:0.56 blue:0.98 alpha:1];
+        case 4: return [UIColor colorWithRed:0.74 green:0.36 blue:0.96 alpha:1];
+        case 5: return [UIColor colorWithRed:0.98 green:0.74 blue:0.20 alpha:1];
+        default: return [UIColor colorWithWhite:0.5 alpha:1];
+    }
+}
+
+static UIColor *TierColor(NSString *t) {
+    if ([t isEqualToString:@"S"]) return [UIColor colorWithRed:0.95 green:0.33 blue:0.33 alpha:1];
+    if ([t isEqualToString:@"A"]) return [UIColor colorWithRed:0.98 green:0.60 blue:0.20 alpha:1];
+    if ([t isEqualToString:@"B"]) return [UIColor colorWithRed:0.96 green:0.80 blue:0.25 alpha:1];
+    if ([t isEqualToString:@"C"]) return [UIColor colorWithRed:0.45 green:0.75 blue:0.45 alpha:1];
+    return UIColor.systemGrayColor;
+}
+
+#pragma mark - Unit tile
+
+@interface TFTUnitTile : UIView
+- (instancetype)initWithUnit:(TFTMetaUnit *)u side:(CGFloat)side fontSize:(CGFloat)fs;
++ (CGSize)sizeForSide:(CGFloat)side fontSize:(CGFloat)fs;
+@end
+
+@implementation TFTUnitTile
+
++ (CGSize)sizeForSide:(CGFloat)side fontSize:(CGFloat)fs {
+    CGFloat itemSide = floor(side / 3.0);
+    return CGSizeMake(side, 12 + side + itemSide + 2 + ceil(fs * 1.3));
+}
+
+- (instancetype)initWithUnit:(TFTMetaUnit *)u side:(CGFloat)side fontSize:(CGFloat)fs {
+    CGSize sz = [TFTUnitTile sizeForSide:side fontSize:fs];
+    if ((self = [super initWithFrame:CGRectMake(0, 0, sz.width, sz.height)])) {
+        UILabel *stars = [[UILabel alloc] initWithFrame:CGRectMake(0, 0, side, 12)];
+        stars.textAlignment = NSTextAlignmentCenter;
+        stars.font = [UIFont systemFontOfSize:10 weight:UIFontWeightBold];
+        stars.textColor = u.star >= 3 ? [UIColor colorWithRed:1 green:0.82 blue:0.25 alpha:1] : [UIColor colorWithWhite:0.75 alpha:1];
+        NSMutableString *st = [NSMutableString string];
+        for (NSInteger i = 0; i < MIN(u.star, 4); i++) [st appendString:@"★"];
+        stars.text = st;
+        [self addSubview:stars];
+
+        UIImageView *iv = [[UIImageView alloc] initWithFrame:CGRectMake(0, 12, side, side)];
+        iv.contentMode = UIViewContentModeScaleAspectFill;
+        iv.clipsToBounds = YES;
+        iv.layer.cornerRadius = 8;
+        iv.layer.borderWidth = 2.5;
+        iv.layer.borderColor = CostColor(u.cost).CGColor;
+        iv.backgroundColor = [UIColor colorWithWhite:0.18 alpha:1];
+        [TFTImageLoader loadURL:u.imageURL into:iv];
+        [self addSubview:iv];
+
+        CGFloat itemSide = floor(side / 3.0);
+        CGFloat y = 12 + side + 1;
+        NSUInteger n = MIN(u.items.count, 3);
+        CGFloat x0 = (side - n * itemSide) / 2.0;
+        for (NSUInteger i = 0; i < n; i++) {
+            UIImageView *it = [[UIImageView alloc] initWithFrame:CGRectMake(x0 + i * itemSide, y, itemSide - 1, itemSide - 1)];
+            it.contentMode = UIViewContentModeScaleAspectFill;
+            it.clipsToBounds = YES;
+            it.layer.cornerRadius = 3;
+            it.backgroundColor = [UIColor colorWithWhite:0.25 alpha:1];
+            [TFTImageLoader loadURL:u.items[i].imageURL into:it];
+            [self addSubview:it];
+        }
+
+        UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(-4, y + itemSide + 1, side + 8, ceil(fs * 1.3))];
+        name.text = u.name;
+        name.font = [UIFont systemFontOfSize:fs weight:UIFontWeightMedium];
+        name.textColor = UIColor.labelColor;
+        name.textAlignment = NSTextAlignmentCenter;
+        name.adjustsFontSizeToFitWidth = YES;
+        name.minimumScaleFactor = 0.55;
+        [self addSubview:name];
+        self.isAccessibilityElement = YES;
+        self.accessibilityLabel = u.name;
+    }
+    return self;
+}
+@end
+
+#pragma mark - Comp card
+
+@implementation TFTCompCardView {
+    UILabel *_tierBadge;
+    UILabel *_title;
+    UILabel *_subtitle;
+    UIView *_unitsBox;
+    UILabel *_detail;
+    NSLayoutConstraint *_unitsHeight;
+    TFTMetaComp *_comp;
+    CGFloat _laidOutWidth;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        _fontSize = 17;
+        self.backgroundColor = UIColor.secondarySystemBackgroundColor;
+        self.layer.cornerRadius = 14;
+
+        _tierBadge = [UILabel new];
+        _tierBadge.textAlignment = NSTextAlignmentCenter;
+        _tierBadge.textColor = UIColor.blackColor;
+        _tierBadge.layer.cornerRadius = 6;
+        _tierBadge.clipsToBounds = YES;
+        _tierBadge.translatesAutoresizingMaskIntoConstraints = NO;
+        [_tierBadge setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+
+        _title = [UILabel new];
+        _title.numberOfLines = 2;
+        _title.translatesAutoresizingMaskIntoConstraints = NO;
+
+        _subtitle = [UILabel new];
+        _subtitle.numberOfLines = 0;
+        _subtitle.textColor = UIColor.secondaryLabelColor;
+        _subtitle.translatesAutoresizingMaskIntoConstraints = NO;
+
+        _unitsBox = [UIView new];
+        _unitsBox.translatesAutoresizingMaskIntoConstraints = NO;
+
+        _detail = [UILabel new];
+        _detail.numberOfLines = 0;
+        _detail.translatesAutoresizingMaskIntoConstraints = NO;
+
+        for (UIView *v in @[_tierBadge, _title, _subtitle, _unitsBox, _detail]) [self addSubview:v];
+        _unitsHeight = [_unitsBox.heightAnchor constraintEqualToConstant:10];
+        [NSLayoutConstraint activateConstraints:@[
+            [_tierBadge.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:12],
+            [_tierBadge.topAnchor constraintEqualToAnchor:self.topAnchor constant:12],
+            [_tierBadge.widthAnchor constraintGreaterThanOrEqualToConstant:30],
+            [_title.leadingAnchor constraintEqualToAnchor:_tierBadge.trailingAnchor constant:10],
+            [_title.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-12],
+            [_title.topAnchor constraintEqualToAnchor:self.topAnchor constant:12],
+            [_tierBadge.centerYAnchor constraintEqualToAnchor:_title.firstBaselineAnchor constant:-6],
+            [_subtitle.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:12],
+            [_subtitle.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-12],
+            [_subtitle.topAnchor constraintEqualToAnchor:_title.bottomAnchor constant:4],
+            [_unitsBox.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:10],
+            [_unitsBox.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-10],
+            [_unitsBox.topAnchor constraintEqualToAnchor:_subtitle.bottomAnchor constant:8],
+            _unitsHeight,
+            [_detail.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:12],
+            [_detail.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-12],
+            [_detail.topAnchor constraintEqualToAnchor:_unitsBox.bottomAnchor constant:6],
+            [_detail.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-12],
+        ]];
+        [self applyFonts];
+    }
+    return self;
+}
+
+- (void)setFontSize:(CGFloat)fontSize {
+    _fontSize = fontSize;
+    [self applyFonts];
+    _laidOutWidth = 0;
+    [self setNeedsLayout];
+}
+
+- (void)applyFonts {
+    _title.font = [UIFont systemFontOfSize:_fontSize weight:UIFontWeightBold];
+    _tierBadge.font = [UIFont systemFontOfSize:_fontSize - 2 weight:UIFontWeightHeavy];
+    _subtitle.font = [UIFont systemFontOfSize:MAX(13, _fontSize - 4) weight:UIFontWeightRegular];
+    _detail.font = [UIFont systemFontOfSize:MAX(13, _fontSize - 4) weight:UIFontWeightRegular];
+}
+
+- (void)showPlaceholder:(NSString *)text {
+    _comp = nil;
+    _tierBadge.text = @" ? ";
+    _tierBadge.backgroundColor = UIColor.systemGrayColor;
+    _title.text = text;
+    _subtitle.text = @"";
+    _detail.text = @"";
+    for (UIView *v in _unitsBox.subviews) [v removeFromSuperview];
+    _unitsHeight.constant = 0;
+}
+
+- (void)showComp:(TFTMetaComp *)comp {
+    if (!comp) { [self showPlaceholder:@"Chưa chọn đội hình"]; return; }
+    _comp = comp;
+    NSString *tier = comp.tier.length ? comp.tier : @"–";
+    _tierBadge.text = [NSString stringWithFormat:@" %@ ", tier];
+    _tierBadge.backgroundColor = TierColor(comp.tier);
+    _title.text = comp.tag.length ? [NSString stringWithFormat:@"%@  🔥%@", comp.name, comp.tag] : comp.name;
+
+    NSMutableArray *sub = [NSMutableArray arrayWithObject:comp.source];
+    if (comp.levelling.length) [sub addObject:comp.levelling];
+    NSString *stats = [comp statsLine];
+    if (stats.length) [sub addObject:stats];
+    _subtitle.text = [sub componentsJoinedByString:@" · "];
+
+    if (_compact) {
+        _detail.text = @"";
+    } else {
+        NSMutableArray *lines = [NSMutableArray array];
+        for (TFTMetaUnit *u in comp.units) {
+            if (!u.items.count) continue;
+            NSMutableArray *names = [NSMutableArray array];
+            for (TFTMetaItem *it in u.items) [names addObject:it.name];
+            [lines addObject:[NSString stringWithFormat:@"• %@: %@", u.name, [names componentsJoinedByString:@", "]]];
+        }
+        if (comp.augments.count) [lines addObject:[NSString stringWithFormat:@"Lõi gợi ý: %@", [comp.augments componentsJoinedByString:@", "]]];
+        _detail.text = [lines componentsJoinedByString:@"\n"];
+    }
+    _laidOutWidth = 0;
+    [self setNeedsLayout];
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    [self layoutUnitsForBoxWidth:_unitsBox.bounds.size.width];
+}
+
+- (void)layoutUnitsForCardWidth:(CGFloat)cardWidth {
+    [self layoutUnitsForBoxWidth:cardWidth - 20];
+}
+
+- (void)layoutUnitsForBoxWidth:(CGFloat)w {
+    if (w <= 0 || w == _laidOutWidth) return;
+    _laidOutWidth = w;
+    for (UIView *v in _unitsBox.subviews) [v removeFromSuperview];
+    if (!_comp.units.count) { _unitsHeight.constant = 0; return; }
+
+    CGFloat nameFont = MAX(11, _fontSize - 6);
+    CGFloat gap = 6;
+    NSUInteger n = _comp.units.count;
+    // Cạnh ảnh: cố gắng xếp tối đa 2 hàng, ảnh từ 44 đến 64pt.
+    NSUInteger perRow = (NSUInteger)ceil(n / 2.0);
+    CGFloat side = floor((w - gap * (perRow - 1)) / perRow);
+    side = MIN(64, side);
+    if (side < 44) {
+        side = 44;
+        perRow = MAX(1, (NSUInteger)floor((w + gap) / (side + gap)));
+    }
+    CGSize tile = [TFTUnitTile sizeForSide:side fontSize:nameFont];
+    NSUInteger rows = (n + perRow - 1) / perRow;
+    for (NSUInteger i = 0; i < n; i++) {
+        NSUInteger r = i / perRow, c = i % perRow;
+        NSUInteger inRow = MIN(perRow, n - r * perRow);
+        CGFloat rowW = inRow * tile.width + (inRow - 1) * gap;
+        CGFloat x0 = (w - rowW) / 2.0;
+        TFTUnitTile *t = [[TFTUnitTile alloc] initWithUnit:_comp.units[i] side:side fontSize:nameFont];
+        t.frame = CGRectMake(x0 + c * (tile.width + gap), r * (tile.height + 6), tile.width, tile.height);
+        [_unitsBox addSubview:t];
+    }
+    _unitsHeight.constant = rows * tile.height + (rows - 1) * 6;
+}
+@end
+
+#pragma mark - Comp list
+
+@interface TFTCompCell : UITableViewCell
+@property (nonatomic, strong) TFTCompCardView *card;
+@end
+
+@implementation TFTCompCell
+- (CGSize)systemLayoutSizeFittingSize:(CGSize)target withHorizontalFittingPriority:(UILayoutPriority)h verticalFittingPriority:(UILayoutPriority)v {
+    [_card layoutUnitsForCardWidth:target.width - 24];
+    return [super systemLayoutSizeFittingSize:target withHorizontalFittingPriority:h verticalFittingPriority:v];
+}
+- (instancetype)initWithStyle:(UITableViewCellStyle)style reuseIdentifier:(NSString *)rid {
+    if ((self = [super initWithStyle:style reuseIdentifier:rid])) {
+        self.backgroundColor = UIColor.clearColor;
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+        _card = [TFTCompCardView new];
+        _card.compact = YES;
+        _card.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.contentView addSubview:_card];
+        [NSLayoutConstraint activateConstraints:@[
+            [_card.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:12],
+            [_card.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-12],
+            [_card.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:6],
+            [_card.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-6],
+        ]];
+    }
+    return self;
+}
+@end
+
+@interface TFTCompListViewController () <UISearchResultsUpdating>
+@end
+
+@implementation TFTCompListViewController {
+    CGFloat _fontSize;
+    NSString *_selectedId;
+    TFTCompPickHandler _onPick;
+    UISegmentedControl *_seg;
+    UILabel *_headerLabel;
+    NSArray<TFTMetaComp *> *_rows;
+    NSString *_query;
+}
+
+- (instancetype)initWithFontSize:(CGFloat)fontSize selectedId:(NSString *)selectedId onPick:(TFTCompPickHandler)onPick {
+    if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) {
+        _fontSize = fontSize;
+        _selectedId = [selectedId copy];
+        _onPick = [onPick copy];
+        _query = @"";
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = @"Chọn đội hình meta";
+    self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 230;
+    [self.tableView registerClass:[TFTCompCell class] forCellReuseIdentifier:@"comp"];
+    [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"plain"];
+
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
+
+    UISearchController *sc = [[UISearchController alloc] initWithSearchResultsController:nil];
+    sc.searchResultsUpdater = self;
+    sc.obscuresBackgroundDuringPresentation = NO;
+    sc.searchBar.placeholder = @"Tìm đội / tướng (vd: Jinx)";
+    self.navigationItem.searchController = sc;
+    self.navigationItem.hidesSearchBarWhenScrolling = NO;
+
+    UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 96)];
+    _seg = [[UISegmentedControl alloc] initWithItems:@[@"Tất cả", @"lolchess.gg", @"MetaTFT"]];
+    _seg.selectedSegmentIndex = 0;
+    [_seg setTitleTextAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:MIN(18, _fontSize - 3) weight:UIFontWeightSemibold]} forState:UIControlStateNormal];
+    [_seg addTarget:self action:@selector(reload) forControlEvents:UIControlEventValueChanged];
+    _seg.translatesAutoresizingMaskIntoConstraints = NO;
+    _headerLabel = [UILabel new];
+    _headerLabel.numberOfLines = 2;
+    _headerLabel.font = [UIFont systemFontOfSize:MAX(13, _fontSize - 5)];
+    _headerLabel.textColor = UIColor.secondaryLabelColor;
+    _headerLabel.translatesAutoresizingMaskIntoConstraints = NO;
+    [header addSubview:_seg];
+    [header addSubview:_headerLabel];
+    [NSLayoutConstraint activateConstraints:@[
+        [_seg.topAnchor constraintEqualToAnchor:header.topAnchor constant:6],
+        [_seg.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:16],
+        [_seg.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-16],
+        [_seg.heightAnchor constraintEqualToConstant:38],
+        [_headerLabel.topAnchor constraintEqualToAnchor:_seg.bottomAnchor constant:6],
+        [_headerLabel.leadingAnchor constraintEqualToAnchor:header.leadingAnchor constant:18],
+        [_headerLabel.trailingAnchor constraintEqualToAnchor:header.trailingAnchor constant:-18],
+    ]];
+    self.tableView.tableHeaderView = header;
+
+    self.refreshControl = [UIRefreshControl new];
+    [self.refreshControl addTarget:self action:@selector(pullRefresh) forControlEvents:UIControlEventValueChanged];
+
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(reload) name:TFTMetaStoreDidUpdateNotification object:nil];
+    [self reload];
+    [TFTMetaStore.shared refreshIfStale];
+}
+
+- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+
+- (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
+
+- (void)pullRefresh {
+    [TFTMetaStore.shared refreshWithCompletion:^(BOOL ok, NSString *message) {
+        (void)ok;
+        [self.refreshControl endRefreshing];
+        self->_headerLabel.text = message;
+    }];
+}
+
+- (void)updateSearchResultsForSearchController:(UISearchController *)sc {
+    _query = [sc.searchBar.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet].lowercaseString ?: @"";
+    [self reload];
+}
+
+- (void)reload {
+    TFTMetaStore *s = TFTMetaStore.shared;
+    NSMutableArray *rows = [NSMutableArray array];
+    for (TFTMetaComp *c in s.comps) {
+        if (_seg.selectedSegmentIndex == 1 && ![c.source isEqualToString:@"lolchess"]) continue;
+        if (_seg.selectedSegmentIndex == 2 && ![c.source isEqualToString:@"MetaTFT"]) continue;
+        if (_query.length) {
+            NSString *hay = [[c.name stringByAppendingString:@" "] stringByAppendingString:[c unitsCSV]].lowercaseString;
+            if (![hay containsString:_query]) continue;
+        }
+        [rows addObject:c];
+    }
+    _rows = rows;
+    if (s.isRefreshing) {
+        _headerLabel.text = @"Đang tải meta mới nhất từ lolchess.gg và MetaTFT…";
+    } else {
+        _headerLabel.text = [NSString stringWithFormat:@"%lu đội · %@%@%@", (unsigned long)rows.count, [s updatedAgoText],
+                             s.patchLabel.length ? @" · " : @"", s.patchLabel];
+    }
+    [self.tableView reloadData];
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 2; }
+
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section {
+    if (section == 0) return _rows.count;
+    return _query.length ? 0 : tft_comp_count();
+}
+
+- (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)section {
+    if (section == 0) return _rows.count ? nil : @"Chưa có dữ liệu — kéo xuống để tải";
+    return _query.length ? nil : @"Có sẵn trong app (khi không có mạng)";
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    if (ip.section == 0) {
+        TFTCompCell *cell = [tv dequeueReusableCellWithIdentifier:@"comp" forIndexPath:ip];
+        TFTMetaComp *c = _rows[ip.row];
+        cell.card.fontSize = _fontSize - 2;
+        [cell.card showComp:c];
+        BOOL sel = [c.compId isEqualToString:_selectedId];
+        cell.card.layer.borderWidth = sel ? 2.5 : 0;
+        cell.card.layer.borderColor = UIColor.systemBlueColor.CGColor;
+        return cell;
+    }
+    UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:@"plain" forIndexPath:ip];
+    const tft_comp_preset *p = tft_comp_get((int)ip.row);
+    UIListContentConfiguration *cfg = [UIListContentConfiguration subtitleCellConfiguration];
+    cfg.text = [NSString stringWithUTF8String:p->name] ?: @"";
+    cfg.secondaryText = [NSString stringWithUTF8String:p->style_label] ?: @"";
+    cfg.textProperties.font = [UIFont systemFontOfSize:_fontSize - 2 weight:UIFontWeightSemibold];
+    cfg.secondaryTextProperties.font = [UIFont systemFontOfSize:MAX(13, _fontSize - 5)];
+    cell.contentConfiguration = cfg;
+    NSString *pid = [@"preset:" stringByAppendingString:[NSString stringWithUTF8String:p->id] ?: @""];
+    cell.accessoryType = [pid isEqualToString:_selectedId] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    if (ip.section == 0) {
+        if (_onPick) _onPick(_rows[ip.row], -1);
+    } else {
+        if (_onPick) _onPick(nil, (int)ip.row);
+    }
+    [self close];
+}
+@end

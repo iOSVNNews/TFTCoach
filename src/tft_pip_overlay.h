@@ -9,6 +9,8 @@ NS_ASSUME_NONNULL_BEGIN
 
 @property (nonatomic, readonly) BOOL isSupported;
 @property (nonatomic, readonly) BOOL isActive;
+@property (nonatomic, copy, nullable) void (^onError)(NSString *message);
+@property (nonatomic, copy, nullable) void (^onStateChange)(BOOL active);
 
 - (instancetype)initWithHostView:(UIView *)hostView hudView:(TFTCoachHUDView *)hudView;
 - (BOOL)startPiPWithError:(NSError * _Nullable * _Nullable)error;

@@ -5,29 +5,52 @@
 #import <CoreMedia/CoreMedia.h>
 #import <CoreVideo/CoreVideo.h>
 
+// PiP chỉ hiện nội dung khi:
+//  • AVSampleBufferDisplayLayer nằm trong cửa sổ, KHÔNG bị hidden và có kích thước thật;
+//  • pixel buffer có IOSurface (nếu không, layer vẽ ra màn đen / trống);
+//  • layer có controlTimebase chạy và mỗi khung có thời gian hợp lệ;
+//  • chỉ gọi startPictureInPicture khi isPictureInPicturePossible == YES.
 @interface TFTPiPOverlayController () <AVPictureInPictureControllerDelegate, AVPictureInPictureSampleBufferPlaybackDelegate>
 @end
+
+static void *kPossibleCtx = &kPossibleCtx;
 
 @implementation TFTPiPOverlayController {
     __weak UIView *_hostView;
     __weak TFTCoachHUDView *_hudView;
+    UIView *_layerHost;
     AVSampleBufferDisplayLayer *_displayLayer;
+    CMTimebaseRef _timebase;
     AVPictureInPictureController *_pip;
     NSTimer *_heartbeat;
     CGSize _renderSize;
+    BOOL _pendingStart;
+    BOOL _observing;
 }
 
 - (instancetype)initWithHostView:(UIView *)hostView hudView:(TFTCoachHUDView *)hudView {
     if ((self = [super init])) {
         _hostView = hostView;
         _hudView = hudView;
-        _renderSize = CGSizeMake(640, 340);
+        _renderSize = CGSizeMake(720, 400);
+
+        // Layer phải "nhìn thấy được" với hệ thống: đặt nó trong thẻ HUD, phía sau một lớp phủ cùng màu.
+        _layerHost = [[UIView alloc] initWithFrame:hudView.bounds];
+        _layerHost.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
+        _layerHost.userInteractionEnabled = NO;
+        [hudView insertSubview:_layerHost atIndex:0];
 
         _displayLayer = [AVSampleBufferDisplayLayer new];
-        _displayLayer.frame = CGRectMake(0, 0, 16, 9);
+        _displayLayer.frame = _layerHost.bounds;
         _displayLayer.videoGravity = AVLayerVideoGravityResizeAspect;
-        _displayLayer.hidden = YES;
-        [hostView.layer addSublayer:_displayLayer];
+        [_layerHost.layer addSublayer:_displayLayer];
+
+        CMTimebaseCreateWithSourceClock(kCFAllocatorDefault, CMClockGetHostTimeClock(), &_timebase);
+        if (_timebase) {
+            CMTimebaseSetTime(_timebase, kCMTimeZero);
+            CMTimebaseSetRate(_timebase, 1.0);
+            _displayLayer.controlTimebase = _timebase;
+        }
 
         if ([AVPictureInPictureController isPictureInPictureSupported]) {
             AVPictureInPictureControllerContentSource *src =
@@ -35,15 +58,28 @@
                                                                                     playbackDelegate:self];
             _pip = [[AVPictureInPictureController alloc] initWithContentSource:src];
             _pip.delegate = self;
+            _pip.requiresLinearPlayback = YES;
             _pip.canStartPictureInPictureAutomaticallyFromInline = YES;
+            [_pip addObserver:self forKeyPath:@"pictureInPicturePossible" options:NSKeyValueObservingOptionNew context:kPossibleCtx];
+            _observing = YES;
         }
+        [self refreshFrame];
     }
     return self;
 }
 
 - (void)dealloc {
+    if (_observing) [_pip removeObserver:self forKeyPath:@"pictureInPicturePossible" context:kPossibleCtx];
     [_heartbeat invalidate];
     [_displayLayer removeFromSuperlayer];
+    if (_timebase) CFRelease(_timebase);
+}
+
+- (void)layoutLayer {
+    [CATransaction begin];
+    [CATransaction setDisableActions:YES];
+    _displayLayer.frame = _layerHost.bounds;
+    [CATransaction commit];
 }
 
 - (BOOL)isSupported {
@@ -54,68 +90,89 @@
     return _pip.isPictureInPictureActive;
 }
 
+- (void)observeValueForKeyPath:(NSString *)keyPath ofObject:(id)object change:(NSDictionary *)change context:(void *)context {
+    if (context != kPossibleCtx) {
+        [super observeValueForKeyPath:keyPath ofObject:object change:change context:context];
+        return;
+    }
+    dispatch_async(dispatch_get_main_queue(), ^{
+        if (self->_pendingStart && self->_pip.isPictureInPicturePossible) {
+            self->_pendingStart = NO;
+            [self->_pip startPictureInPicture];
+        }
+    });
+}
+
 - (BOOL)startPiPWithError:(NSError * _Nullable * _Nullable)error {
     if (!self.isSupported) {
         if (error) {
-            *error = [NSError errorWithDomain:@"TFTCoachPiP"
-                                         code:1
-                                     userInfo:@{NSLocalizedDescriptionKey: @"Thiết bị không hỗ trợ Picture-in-Picture."}];
+            *error = [NSError errorWithDomain:@"TFTCoachPiP" code:1
+                                     userInfo:@{NSLocalizedDescriptionKey: @"Máy này không hỗ trợ Picture-in-Picture."}];
         }
         return NO;
     }
 
-    // Mix silently with TFT game audio so PiP stays alive in background without muting the game.
+    // Phát "âm thanh" im lặng cùng game để PiP sống khi chuyển app, không tắt tiếng game.
     AVAudioSession *session = AVAudioSession.sharedInstance;
-    [session setCategory:AVAudioSessionCategoryPlayback
-             withOptions:AVAudioSessionCategoryOptionMixWithOthers
-                   error:error];
-    [session setActive:YES error:error];
+    [session setCategory:AVAudioSessionCategoryPlayback mode:AVAudioSessionModeMoviePlayback
+                 options:AVAudioSessionCategoryOptionMixWithOthers error:nil];
+    [session setActive:YES error:nil];
 
+    [self layoutLayer];
     [self refreshFrame];
-    [_pip startPictureInPicture];
+    [_pip invalidatePlaybackState];
 
     [_heartbeat invalidate];
     __weak typeof(self) weakSelf = self;
-    _heartbeat = [NSTimer scheduledTimerWithTimeInterval:2.0 repeats:YES block:^(NSTimer *t) {
+    _heartbeat = [NSTimer scheduledTimerWithTimeInterval:1.0 repeats:YES block:^(NSTimer *t) {
         (void)t;
         [weakSelf refreshFrame];
     }];
+    [[NSRunLoop mainRunLoop] addTimer:_heartbeat forMode:NSRunLoopCommonModes];
+
+    if (_pip.isPictureInPicturePossible) {
+        [_pip startPictureInPicture];
+    } else {
+        _pendingStart = YES;  // sẽ bật ngay khi hệ thống báo sẵn sàng
+        dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+            if (self->_pendingStart) {
+                self->_pendingStart = NO;
+                if (self.onError) self.onError(@"PiP chưa sẵn sàng. Mở Cài đặt › Cài đặt chung › Hình trong hình và bật “Tự động bắt đầu”, rồi thử lại.");
+            }
+        });
+    }
     return YES;
 }
 
 - (void)stopPiP {
+    _pendingStart = NO;
     [_heartbeat invalidate];
     _heartbeat = nil;
-    if (_pip.isPictureInPictureActive) {
-        [_pip stopPictureInPicture];
-    }
+    if (_pip.isPictureInPictureActive) [_pip stopPictureInPicture];
 }
 
 - (void)refreshFrame {
     TFTCoachHUDView *hud = _hudView;
     if (!hud || !_displayLayer) return;
+    if (!CGRectEqualToRect(_displayLayer.frame, _layerHost.bounds)) [self layoutLayer];
 
     UIImage *img = [hud renderHUDImageWithSize:_renderSize];
     CGImageRef cgImg = img.CGImage;
     if (!cgImg) return;
-
-    size_t w = CGImageGetWidth(cgImg);
-    size_t h = CGImageGetHeight(cgImg);
+    size_t w = CGImageGetWidth(cgImg), h = CGImageGetHeight(cgImg);
     if (w == 0 || h == 0) return;
 
     NSDictionary *attrs = @{
         (id)kCVPixelBufferCGImageCompatibilityKey: @YES,
         (id)kCVPixelBufferCGBitmapContextCompatibilityKey: @YES,
+        (id)kCVPixelBufferIOSurfacePropertiesKey: @{},
     };
     CVPixelBufferRef px = NULL;
-    CVReturn cr = CVPixelBufferCreate(kCFAllocatorDefault, w, h, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)attrs, &px);
-    if (cr != kCVReturnSuccess || !px) return;
+    if (CVPixelBufferCreate(kCFAllocatorDefault, w, h, kCVPixelFormatType_32BGRA, (__bridge CFDictionaryRef)attrs, &px) != kCVReturnSuccess || !px) return;
 
     CVPixelBufferLockBaseAddress(px, 0);
-    void *data = CVPixelBufferGetBaseAddress(px);
-    size_t bpr = CVPixelBufferGetBytesPerRow(px);
     CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
-    CGContextRef ctx = CGBitmapContextCreate(data, w, h, 8, bpr, cs,
+    CGContextRef ctx = CGBitmapContextCreate(CVPixelBufferGetBaseAddress(px), w, h, 8, CVPixelBufferGetBytesPerRow(px), cs,
                                              kCGBitmapByteOrder32Little | kCGImageAlphaPremultipliedFirst);
     if (ctx) {
         CGContextDrawImage(ctx, CGRectMake(0, 0, (CGFloat)w, (CGFloat)h), cgImg);
@@ -125,76 +182,82 @@
     CVPixelBufferUnlockBaseAddress(px, 0);
 
     CMVideoFormatDescriptionRef desc = NULL;
-    OSStatus fs = CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, px, &desc);
-    if (fs != noErr || !desc) {
+    if (CMVideoFormatDescriptionCreateForImageBuffer(kCFAllocatorDefault, px, &desc) != noErr || !desc) {
         CVPixelBufferRelease(px);
         return;
     }
-
-    CMSampleTimingInfo timing = {
-        .duration = CMTimeMake(2, 1),
-        .presentationTimeStamp = CMClockGetTime(CMClockGetHostTimeClock()),
-        .decodeTimeStamp = kCMTimeInvalid,
-    };
+    CMTime now = _timebase ? CMTimebaseGetTime(_timebase) : CMClockGetTime(CMClockGetHostTimeClock());
+    CMSampleTimingInfo timing = { .duration = CMTimeMake(1, 1), .presentationTimeStamp = now, .decodeTimeStamp = kCMTimeInvalid };
     CMSampleBufferRef sb = NULL;
     OSStatus ss = CMSampleBufferCreateReadyWithImageBuffer(kCFAllocatorDefault, px, desc, &timing, &sb);
     CFRelease(desc);
     CVPixelBufferRelease(px);
     if (ss != noErr || !sb) return;
 
-    CFArrayRef attachments = CMSampleBufferGetSampleAttachmentsArray(sb, true);
-    if (attachments && CFArrayGetCount(attachments) > 0) {
-        CFMutableDictionaryRef dict = (CFMutableDictionaryRef)CFArrayGetValueAtIndex(attachments, 0);
+    CFArrayRef att = CMSampleBufferGetSampleAttachmentsArray(sb, true);
+    if (att && CFArrayGetCount(att) > 0) {
+        CFMutableDictionaryRef dict = (CFMutableDictionaryRef)CFArrayGetValueAtIndex(att, 0);
         CFDictionarySetValue(dict, kCMSampleAttachmentKey_DisplayImmediately, kCFBooleanTrue);
     }
-
-    if (_displayLayer.status == AVQueuedSampleBufferRenderingStatusFailed) {
-        [_displayLayer flush];
-    }
+    if (_displayLayer.status == AVQueuedSampleBufferRenderingStatusFailed) [_displayLayer flush];
     [_displayLayer enqueueSampleBuffer:sb];
     CFRelease(sb);
 }
 
 #pragma mark - AVPictureInPictureSampleBufferPlaybackDelegate
 
-- (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController setPlaying:(BOOL)playing {
-    (void)pictureInPictureController; (void)playing;
+- (void)pictureInPictureController:(AVPictureInPictureController *)c setPlaying:(BOOL)playing {
+    (void)c; (void)playing;
     [self refreshFrame];
 }
 
-- (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)pictureInPictureController {
-    (void)pictureInPictureController;
-    return CMTimeRangeMake(kCMTimeZero, CMTimeMake(3600, 1));
+- (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)c {
+    (void)c;
+    // Nội dung "trực tiếp": không có thanh tua.
+    return CMTimeRangeMake(kCMTimeNegativeInfinity, kCMTimePositiveInfinity);
 }
 
-- (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)pictureInPictureController {
-    (void)pictureInPictureController;
+- (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)c {
+    (void)c;
     return NO;
 }
 
-- (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController
-         didTransitionToRenderSize:(CMVideoDimensions)newRenderSize {
-    (void)pictureInPictureController;
-    if (newRenderSize.width >= 120 && newRenderSize.height >= 60) {
-        _renderSize = CGSizeMake((CGFloat)newRenderSize.width, (CGFloat)newRenderSize.height);
+- (void)pictureInPictureController:(AVPictureInPictureController *)c didTransitionToRenderSize:(CMVideoDimensions)size {
+    (void)c;
+    if (size.width >= 160 && size.height >= 90) {
+        // Giữ ảnh nét: vẽ gấp đôi kích thước cửa sổ PiP.
+        _renderSize = CGSizeMake(MIN(1280, size.width * 2), MIN(720, size.height * 2));
         [self refreshFrame];
     }
 }
 
-- (void)pictureInPictureController:(AVPictureInPictureController *)pictureInPictureController
-                    skipByInterval:(CMTime)skipInterval
-                 completionHandler:(void (^)(void))completionHandler {
-    (void)pictureInPictureController; (void)skipInterval;
+- (void)pictureInPictureController:(AVPictureInPictureController *)c skipByInterval:(CMTime)interval completionHandler:(void (^)(void))done {
+    (void)c; (void)interval;
     [self refreshFrame];
-    if (completionHandler) completionHandler();
+    if (done) done();
 }
 
 #pragma mark - AVPictureInPictureControllerDelegate
 
-- (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)pictureInPictureController {
-    (void)pictureInPictureController;
+- (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)c {
+    (void)c;
+    [self refreshFrame];
+    if (self.onStateChange) self.onStateChange(YES);
+}
+
+- (void)pictureInPictureController:(AVPictureInPictureController *)c failedToStartPictureInPictureWithError:(NSError *)error {
+    (void)c;
     [_heartbeat invalidate];
     _heartbeat = nil;
+    if (self.onError) self.onError([NSString stringWithFormat:@"Không bật được PiP: %@", error.localizedDescription]);
+    if (self.onStateChange) self.onStateChange(NO);
+}
+
+- (void)pictureInPictureControllerDidStopPictureInPicture:(AVPictureInPictureController *)c {
+    (void)c;
+    [_heartbeat invalidate];
+    _heartbeat = nil;
+    if (self.onStateChange) self.onStateChange(NO);
 }
 
 @end

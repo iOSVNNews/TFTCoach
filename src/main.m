@@ -4,7 +4,9 @@
 #import <stdatomic.h>
 #import "tft_comp_advisor.h"
 #import "tft_engine.h"
+#import "tft_comp_views.h"
 #import "tft_hook_bridge.h"
+#import "tft_meta_store.h"
 #import "tft_hud_overlay.h"
 #import "tft_pip_overlay.h"
 #import "tft_predictor.h"
@@ -15,6 +17,13 @@ static const long long kModelBytes = 639447008LL;
 
 static NSString *const kSystemDecision = @"Bạn là huấn luyện viên TFT Set 19 cấp Thách Đấu, điều khiển tool tự chơi. Đọc trạng thái và chỉ trả lời đúng một object JSON theo yêu cầu.";
 static NSString *const kSystemKnowledge = @"Bạn là chuyên gia TFT Set 19. Trả lời ngắn gọn, chính xác bằng tiếng Việt.";
+
+// Chuỗi C (UTF-8) → NSString. Không dùng %s trong stringWithFormat: iOS đọc %s theo bảng mã MacRoman
+// nên tiếng Việt bị vỡ thành ký tự lạ (lỗi font).
+static NSString *U(const char *s) {
+    if (!s) return @"";
+    return [NSString stringWithUTF8String:s] ?: @"";
+}
 
 #pragma mark - Modes
 
@@ -188,6 +197,13 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     UIButton *_pipButton;
     UIButton *_alertButton;
     UIButton *_compButton;
+    UIButton *_metaRefreshButton;
+    UILabel *_metaInfoLabel;
+    TFTCompCardView *_compCard;
+    TFTMetaComp *_selectedComp;
+    NSString *_selectedCompId;
+    NSMutableArray<UIButton *> *_gridButtons;
+    NSTimer *_metaTimer;
     NSString *_lastThink;
     NSString *_lastDecision;
     NSString *_lastAlertKey;
@@ -205,8 +221,16 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         _fontSize = [ud doubleForKey:@"fontSize"] ?: 21.0;
         _mode = (TFTMode)[ud integerForKey:@"mode"];
         if (_mode < 0 || _mode >= TFTModeCount) _mode = TFTModePlan;
-        NSString *compId = [ud stringForKey:@"selectedCompId"];
-        _compIndex = tft_comp_find_by_id(compId.UTF8String);
+        _gridButtons = [NSMutableArray array];
+        _selectedCompId = [ud stringForKey:@"selectedMetaCompId"];
+        NSDictionary *saved = [ud dictionaryForKey:@"selectedMetaComp"];
+        if (saved) _selectedComp = [TFTMetaComp compFromDictionary:saved];
+        if ([_selectedCompId hasPrefix:@"preset:"]) {
+            _selectedComp = nil;
+            _compIndex = tft_comp_find_by_id([_selectedCompId substringFromIndex:7].UTF8String);
+        } else if (!_selectedComp) {
+            _compIndex = tft_comp_find_by_id([ud stringForKey:@"selectedCompId"].UTF8String);
+        }
         _alertsEnabled = ([ud objectForKey:@"alertsEnabled"] != nil) ? [ud boolForKey:@"alertsEnabled"] : YES;
         atomic_store(&_stop, false);
 
@@ -219,6 +243,12 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 
 - (void)dealloc {
     [_hookTimer invalidate];
+    [_metaTimer invalidate];
+    [NSNotificationCenter.defaultCenter removeObserver:self];
+}
+
+- (const tft_comp_preset *)currentPreset {
+    return _selectedComp ? [_selectedComp preset] : tft_comp_get(_compIndex);
 }
 
 #pragma mark Layout
@@ -233,6 +263,33 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
     [_scalable addObject:b];
     return b;
+}
+
+// Nút trong lưới: biểu tượng trên, chữ dưới 1 dòng — không bị dồn chữ dọc.
+- (UIButton *)gridButton:(NSString *)title icon:(NSString *)icon action:(SEL)sel {
+    UIButtonConfiguration *c = [UIButtonConfiguration tintedButtonConfiguration];
+    c.title = title;
+    if (icon) c.image = [UIImage systemImageNamed:icon];
+    c.imagePlacement = NSDirectionalRectEdgeTop;
+    c.imagePadding = 4;
+    c.titleLineBreakMode = NSLineBreakByTruncatingTail;
+    c.cornerStyle = UIButtonConfigurationCornerStyleLarge;
+    c.contentInsets = NSDirectionalEdgeInsetsMake(10, 4, 10, 4);
+    UIButton *b = [UIButton buttonWithConfiguration:c primaryAction:nil];
+    b.titleLabel.adjustsFontSizeToFitWidth = YES;
+    b.titleLabel.minimumScaleFactor = 0.6;
+    [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
+    [_scalable addObject:b];
+    [_gridButtons addObject:b];
+    return b;
+}
+
+- (UIStackView *)rowOf:(NSArray<UIView *> *)views {
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:views];
+    row.axis = UILayoutConstraintAxisHorizontal;
+    row.distribution = UIStackViewDistributionFillEqually;
+    row.spacing = 8;
+    return row;
 }
 
 - (UILabel *)sectionLabel:(NSString *)text {
@@ -321,32 +378,37 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     [_stack addArrangedSubview:_econBanner];
 
     _pip = [[TFTPiPOverlayController alloc] initWithHostView:self.view hudView:_hudPreview];
+    __weak typeof(self) weakPiP = self;
+    _pip.onError = ^(NSString *msg) { [weakPiP flashStatus:msg]; };
+    _pip.onStateChange = ^(BOOL active) { [weakPiP updatePiPButton:active]; };
 
-    _pipButton = [self smallButton:@"HUD nổi (PiP)" icon:@"pip.enter" action:@selector(togglePiP)];
-    _alertButton = [self smallButton:(_alertsEnabled ? @"Báo: BẬT" : @"Báo: TẮT")
-                                icon:(_alertsEnabled ? @"bell.badge.fill" : @"bell.slash")
-                              action:@selector(toggleAlerts)];
-    UIStackView *hudTools = [[UIStackView alloc] initWithArrangedSubviews:@[
-        _pipButton,
-        _alertButton,
-        [self smallButton:@"Thắng" icon:@"checkmark.circle" action:@selector(recordRoundWon)],
-        [self smallButton:@"Thua" icon:@"xmark.circle" action:@selector(recordRoundLost)],
-        [self smallButton:@"Ghi trận" icon:@"flag.checkered" action:@selector(recordMatchTapped)],
-    ]];
-    hudTools.axis = UILayoutConstraintAxisHorizontal;
-    hudTools.distribution = UIStackViewDistributionFillEqually;
-    hudTools.spacing = 6;
-    [_stack addArrangedSubview:hudTools];
+    _pipButton = [self gridButton:@"HUD nổi" icon:@"pip.enter" action:@selector(togglePiP)];
+    _alertButton = [self gridButton:(_alertsEnabled ? @"Báo: Bật" : @"Báo: Tắt")
+                               icon:(_alertsEnabled ? @"bell.badge.fill" : @"bell.slash")
+                             action:@selector(toggleAlerts)];
+    [_stack addArrangedSubview:[self rowOf:@[_pipButton, _alertButton]]];
+    [_stack addArrangedSubview:[self rowOf:@[
+        [self gridButton:@"Thắng" icon:@"checkmark.circle" action:@selector(recordRoundWon)],
+        [self gridButton:@"Thua" icon:@"xmark.circle" action:@selector(recordRoundLost)],
+        [self gridButton:@"Ghi trận" icon:@"flag.checkered" action:@selector(recordMatchTapped)],
+    ]]];
 
-    // Target comp template menu
-    UIButtonConfiguration *cc = [UIButtonConfiguration grayButtonConfiguration];
-    cc.imagePadding = 8;
-    cc.cornerStyle = UIButtonConfigurationCornerStyleLarge;
-    _compButton = [UIButton buttonWithConfiguration:cc primaryAction:nil];
-    _compButton.showsMenuAsPrimaryAction = YES;
-    _compButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
-    [_scalable addObject:_compButton];
-    [_stack addArrangedSubview:_compButton];
+    // Đội hình đang theo (ảnh tướng + trang bị, tự cập nhật từ lolchess.gg & MetaTFT)
+    [_stack setCustomSpacing:18 afterView:_stack.arrangedSubviews.lastObject];
+    UILabel *compTitle = [self sectionLabel:@"Đội hình đang theo"];
+    [_stack addArrangedSubview:compTitle];
+    _compCard = [TFTCompCardView new];
+    UITapGestureRecognizer *tapCard = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openCompPicker)];
+    [_compCard addGestureRecognizer:tapCard];
+    [_stack addArrangedSubview:_compCard];
+
+    _compButton = [self gridButton:@"Đổi đội hình" icon:@"square.grid.3x3.fill" action:@selector(openCompPicker)];
+    _metaRefreshButton = [self gridButton:@"Cập nhật meta" icon:@"arrow.clockwise" action:@selector(refreshMetaTapped)];
+    [_stack addArrangedSubview:[self rowOf:@[_compButton, _metaRefreshButton]]];
+    _metaInfoLabel = [self sectionLabel:@""];
+    _metaInfoLabel.textColor = UIColor.secondaryLabelColor;
+    [_stack addArrangedSubview:_metaInfoLabel];
+    [_stack setCustomSpacing:18 afterView:_metaInfoLabel];
 
     // Mode menu
     UIButtonConfiguration *mc = [UIButtonConfiguration grayButtonConfiguration];
@@ -416,7 +478,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     _speedLabel.textColor = UIColor.tertiaryLabelColor;
     [_stack addArrangedSubview:_speedLabel];
 
-    [self rebuildCompMenu];
+    [self showSelectedComp];
     [self rebuildModeMenu];
     [self loadInputForMode];
     [self applyFonts];
@@ -426,6 +488,13 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     if (_alertsEnabled) [self requestNotificationPermission];
 
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(metaUpdated) name:TFTMetaStoreDidUpdateNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appForeground) name:UIApplicationWillEnterForegroundNotification object:nil];
+    [TFTMetaStore.shared refreshIfStale];
+    _metaTimer = [NSTimer scheduledTimerWithTimeInterval:30 * 60 repeats:YES block:^(NSTimer *t) {
+        (void)t;
+        [TFTMetaStore.shared refreshIfStale];
+    }];
 
     __weak typeof(self) weakSelf = self;
     _hookTimer = [NSTimer scheduledTimerWithTimeInterval:0.75 repeats:YES block:^(NSTimer *t) {
@@ -436,37 +505,88 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     [self startLoadingModel];
 }
 
-- (void)rebuildCompMenu {
-    NSMutableArray *actions = [NSMutableArray array];
-    __weak typeof(self) weakSelf = self;
-    int count = tft_comp_count();
-    for (int i = 0; i < count; i++) {
-        const tft_comp_preset *p = tft_comp_get(i);
-        NSString *title = [NSString stringWithFormat:@"%s (%s)", p->name, p->style_label];
-        UIAction *a = [UIAction actionWithTitle:title
-                                          image:[UIImage systemImageNamed:@"person.3.sequence"]
-                                     identifier:nil
-                                        handler:^(__kindof UIAction *action) {
-            (void)action;
-            [weakSelf switchToComp:i];
-        }];
-        a.state = (i == _compIndex) ? UIMenuElementStateOn : UIMenuElementStateOff;
-        [actions addObject:a];
+#pragma mark Meta comps
+
+- (void)appForeground { [TFTMetaStore.shared refreshIfStale]; }
+
+- (void)showSelectedComp {
+    if (_selectedComp) {
+        [_compCard showComp:_selectedComp];
+    } else {
+        const tft_comp_preset *p = tft_comp_get(_compIndex);
+        if (_compIndex == 0) {
+            [_compCard showPlaceholder:@"Tự theo bài trong khung nhập — chạm để chọn đội meta"];
+        } else {
+            [_compCard showPlaceholder:[NSString stringWithFormat:@"%@ (%@) — chạm để chọn đội meta có ảnh", U(p->name), U(p->style_label)]];
+        }
     }
-    _compButton.menu = [UIMenu menuWithTitle:@"Chọn đội hình mẫu" children:actions];
-    const tft_comp_preset *cur = tft_comp_get(_compIndex);
-    UIButtonConfiguration *c = _compButton.configuration;
-    c.title = [NSString stringWithFormat:@"Đội mẫu: %s  ▾", cur->name];
-    c.image = [UIImage systemImageNamed:@"sparkles.rectangle.stack"];
-    _compButton.configuration = c;
-    [self applyFontToButton:_compButton bold:YES];
+    [self updateMetaInfo];
 }
 
-- (void)switchToComp:(int)idx {
-    _compIndex = idx;
-    const tft_comp_preset *p = tft_comp_get(_compIndex);
-    [NSUserDefaults.standardUserDefaults setObject:[NSString stringWithUTF8String:p->id] forKey:@"selectedCompId"];
-    [self rebuildCompMenu];
+- (void)updateMetaInfo {
+    TFTMetaStore *st = TFTMetaStore.shared;
+    NSString *info;
+    if (st.isRefreshing) {
+        info = @"Đang tải meta mới nhất từ lolchess.gg và MetaTFT…";
+    } else {
+        info = [NSString stringWithFormat:@"Meta %@ · %lu đội%@%@", [st updatedAgoText], (unsigned long)st.comps.count,
+                st.patchLabel.length ? @" · " : @"", st.patchLabel];
+        if (st.lastError.length) info = [info stringByAppendingFormat:@"\n⚠️ %@", st.lastError];
+    }
+    _metaInfoLabel.text = info;
+    UIButtonConfiguration *c = _metaRefreshButton.configuration;
+    c.showsActivityIndicator = st.isRefreshing;
+    _metaRefreshButton.configuration = c;
+    [self applyFontToButton:_metaRefreshButton bold:NO];
+}
+
+- (void)metaUpdated {
+    // Đội đang theo cũng được cập nhật đồ/tướng theo meta mới.
+    if (_selectedComp) {
+        TFTMetaComp *fresh = [TFTMetaStore.shared compWithId:_selectedComp.compId];
+        if (fresh && fresh != _selectedComp) {
+            _selectedComp = fresh;
+            [NSUserDefaults.standardUserDefaults setObject:[fresh dictionary] forKey:@"selectedMetaComp"];
+            [_compCard showComp:fresh];
+            [self refreshHUDFromState];
+        }
+    }
+    [self updateMetaInfo];
+}
+
+- (void)refreshMetaTapped {
+    [TFTMetaStore.shared refreshWithCompletion:^(BOOL ok, NSString *message) {
+        (void)ok;
+        [self flashStatus:message];
+    }];
+    [self updateMetaInfo];
+}
+
+- (void)openCompPicker {
+    NSString *sel = _selectedComp ? _selectedComp.compId
+                                  : [@"preset:" stringByAppendingString:U(tft_comp_get(_compIndex)->id)];
+    __weak typeof(self) weakSelf = self;
+    TFTCompListViewController *vc = [[TFTCompListViewController alloc] initWithFontSize:_fontSize selectedId:sel onPick:^(TFTMetaComp *comp, int presetIndex) {
+        [weakSelf pickComp:comp preset:presetIndex];
+    }];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
+- (void)pickComp:(TFTMetaComp *)comp preset:(int)presetIndex {
+    NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+    if (comp) {
+        _selectedComp = comp;
+        _selectedCompId = comp.compId;
+        [ud setObject:[comp dictionary] forKey:@"selectedMetaComp"];
+    } else {
+        _selectedComp = nil;
+        _compIndex = presetIndex;
+        _selectedCompId = [@"preset:" stringByAppendingString:U(tft_comp_get(presetIndex)->id)];
+        [ud removeObjectForKey:@"selectedMetaComp"];
+    }
+    [ud setObject:_selectedCompId forKey:@"selectedMetaCompId"];
+    [self showSelectedComp];
     [self refreshHUDFromState];
 }
 
@@ -497,7 +617,9 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 - (void)applyFontToButton:(UIButton *)b bold:(BOOL)bold {
     UIButtonConfiguration *c = b.configuration;
     if (!c) return;
-    UIFont *f = [self font:(b == _askButton ? _fontSize + 3 : _fontSize - 1) bold:bold || b == _askButton];
+    CGFloat size = (b == _askButton) ? _fontSize + 3 : _fontSize - 1;
+    if ([_gridButtons containsObject:b]) size = MIN(_fontSize - 2, 19);
+    UIFont *f = [self font:size bold:bold || b == _askButton];
     c.titleTextAttributesTransformer = ^NSDictionary<NSAttributedStringKey, id> *(NSDictionary<NSAttributedStringKey, id> *in) {
         NSMutableDictionary *m = [in mutableCopy];
         m[NSFontAttributeName] = f;
@@ -508,12 +630,14 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 }
 
 - (void)applyFonts {
+    _compCard.fontSize = _fontSize - 1;
     for (UIView *v in _scalable) {
         if ([v isKindOfClass:[UIButton class]]) {
             [self applyFontToButton:(UIButton *)v bold:(v == _modeButton || v == _compButton)];
         } else if ([v isKindOfClass:[UILabel class]]) {
             UILabel *l = (UILabel *)v;
             BOOL title = (l == _resultTitle);
+            if (l == _metaInfoLabel) { l.font = [self font:MAX(13, _fontSize - 5) bold:NO]; continue; }
             l.font = [self font:(title ? _fontSize + 2 : _fontSize - 2) bold:title];
         } else if ([v isKindOfClass:[UITextView class]]) {
             UITextView *t = (UITextView *)v;
@@ -573,6 +697,36 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 
 - (void)flashStatus:(NSString *)s {
     _speedLabel.text = s;
+    // Thông báo nổi ở đầu màn hình để thấy ngay, tự ẩn sau vài giây.
+    static NSInteger token = 0;
+    NSInteger my = ++token;
+    UILabel *toast = (UILabel *)[self.view viewWithTag:7788];
+    if (!toast) {
+        toast = [UILabel new];
+        toast.tag = 7788;
+        toast.numberOfLines = 0;
+        toast.textAlignment = NSTextAlignmentCenter;
+        toast.textColor = UIColor.whiteColor;
+        toast.backgroundColor = [UIColor colorWithRed:0.10 green:0.30 blue:0.65 alpha:0.95];
+        toast.layer.cornerRadius = 14;
+        toast.clipsToBounds = YES;
+        toast.translatesAutoresizingMaskIntoConstraints = NO;
+        [self.view addSubview:toast];
+        UILayoutGuide *g = self.view.safeAreaLayoutGuide;
+        [NSLayoutConstraint activateConstraints:@[
+            [toast.topAnchor constraintEqualToAnchor:g.topAnchor constant:8],
+            [toast.leadingAnchor constraintEqualToAnchor:g.leadingAnchor constant:16],
+            [toast.trailingAnchor constraintEqualToAnchor:g.trailingAnchor constant:-16],
+        ]];
+    }
+    toast.font = [UIFont systemFontOfSize:MAX(15, _fontSize - 3) weight:UIFontWeightSemibold];
+    toast.text = [NSString stringWithFormat:@"\n%@\n", s];
+    toast.alpha = 1;
+    [self.view bringSubviewToFront:toast];
+    dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{
+        if (my != token) return;
+        [UIView animateWithDuration:0.4 animations:^{ toast.alpha = 0; }];
+    });
 }
 
 #pragma mark Model loading / download
@@ -720,7 +874,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     NSString *promptToSend = question;
     if (_mode == TFTModePlan || _mode == TFTModeEconomy || _mode == TFTModeAugment) {
         char injected[8192];
-        tft_comp_inject_into_prompt(tft_comp_get(_compIndex), question.UTF8String, injected, sizeof(injected));
+        tft_comp_inject_into_prompt([self currentPreset], question.UTF8String, injected, sizeof(injected));
         if (injected[0]) promptToSend = [NSString stringWithUTF8String:injected];
     }
     int maxTok = ModeMaxTokens(_mode);
@@ -836,7 +990,7 @@ static bool OnPiece(const char *utf8, void *user) {
     _alertsEnabled = !_alertsEnabled;
     [NSUserDefaults.standardUserDefaults setBool:_alertsEnabled forKey:@"alertsEnabled"];
     UIButtonConfiguration *c = _alertButton.configuration;
-    c.title = _alertsEnabled ? @"Báo: BẬT" : @"Báo: TẮT";
+    c.title = _alertsEnabled ? @"Báo: Bật" : @"Báo: Tắt";
     c.image = [UIImage systemImageNamed:(_alertsEnabled ? @"bell.badge.fill" : @"bell.slash")];
     _alertButton.configuration = c;
     [self applyFontToButton:_alertButton bold:NO];
@@ -850,9 +1004,9 @@ static bool OnPiece(const char *utf8, void *user) {
 
 - (void)maybeDispatchRealTimeAlert {
     if (!_alertsEnabled || !_parsed.valid) return;
-    NSString *key = [NSString stringWithFormat:@"%d-%d:%d:%s",
+    NSString *key = [NSString stringWithFormat:@"%d-%d:%d:%@",
                      _parsed.stage_major, _parsed.stage_minor,
-                     (int)_lastAdvice.action, _lastAdvice.shop_hits];
+                     (int)_lastAdvice.action, U(_lastAdvice.shop_hits)];
     if ([key isEqualToString:_lastAlertKey]) return;
     _lastAlertKey = key;
 
@@ -866,11 +1020,11 @@ static bool OnPiece(const char *utf8, void *user) {
     }
 
     UNMutableNotificationContent *content = [UNMutableNotificationContent new];
-    content.title = [NSString stringWithFormat:@"TFT Coach · %s", _lastAdvice.comp_name];
+    content.title = [NSString stringWithFormat:@"TFT Coach · %@", U(_lastAdvice.comp_name)];
     if (hasShopHit) {
-        content.body = [NSString stringWithFormat:@"%s\n🎯 Shop có: %s", _lastAdvice.alert_line, _lastAdvice.shop_hits];
+        content.body = [NSString stringWithFormat:@"%@\n🎯 Shop có: %@", U(_lastAdvice.alert_line), U(_lastAdvice.shop_hits)];
     } else {
-        content.body = [NSString stringWithFormat:@"%s\n%s", _lastAdvice.alert_line, _lastAdvice.detail_reason];
+        content.body = [NSString stringWithFormat:@"%@\n%@", U(_lastAdvice.alert_line), U(_lastAdvice.detail_reason)];
     }
     content.sound = UNNotificationSound.defaultSound;
 
@@ -888,13 +1042,13 @@ static bool OnPiece(const char *utf8, void *user) {
         tft_predictor_eval_round(&_predictor, &_parsed);
     }
 
-    const tft_comp_preset *comp = tft_comp_get(_compIndex);
+    const tft_comp_preset *comp = [self currentPreset];
     _lastAdvice = tft_advise_economy(comp, &_parsed, rawText.UTF8String);
 
-    NSMutableString *banner = [NSMutableString stringWithFormat:@"%s\n%s",
-                               _lastAdvice.alert_line, _lastAdvice.detail_reason];
+    NSMutableString *banner = [NSMutableString stringWithFormat:@"%@\n%@",
+                               U(_lastAdvice.alert_line), U(_lastAdvice.detail_reason)];
     if (_lastAdvice.shop_hits[0]) {
-        [banner appendFormat:@"\n🎯 Shop có tướng đội mẫu: %s", _lastAdvice.shop_hits];
+        [banner appendFormat:@"\n🎯 Shop có tướng đội mẫu: %@", U(_lastAdvice.shop_hits)];
     }
     _econBanner.text = banner;
     if (_lastAdvice.action == TFT_ECON_ROLL_ALLIN || _lastAdvice.action == TFT_ECON_ROLL_SLOW) {
@@ -915,24 +1069,27 @@ static bool OnPiece(const char *utf8, void *user) {
     [self maybeDispatchRealTimeAlert];
 }
 
+- (void)updatePiPButton:(BOOL)active {
+    UIButtonConfiguration *c = _pipButton.configuration;
+    c.title = active ? @"Tắt HUD nổi" : @"HUD nổi";
+    c.image = [UIImage systemImageNamed:active ? @"pip.exit" : @"pip.enter"];
+    _pipButton.configuration = c;
+    [self applyFontToButton:_pipButton bold:NO];
+    if (active) [self flashStatus:@"Đã bật HUD nổi — giờ chuyển sang game TFT, khung nổi sẽ đi theo."];
+}
+
 - (void)togglePiP {
     if (_pip.isActive) {
         [_pip stopPiP];
-        UIButtonConfiguration *c = _pipButton.configuration;
-        c.title = @"HUD nổi (PiP)";
-        _pipButton.configuration = c;
-        [self applyFontToButton:_pipButton bold:NO];
+        [self updatePiPButton:NO];
         return;
     }
+    [self refreshHUDFromState];
     NSError *err = nil;
     if ([_pip startPiPWithError:&err]) {
-        UIButtonConfiguration *c = _pipButton.configuration;
-        c.title = @"Tắt HUD nổi";
-        _pipButton.configuration = c;
-        [self applyFontToButton:_pipButton bold:NO];
-        [self flashStatus:@"Đã bật HUD nổi (PiP) — có thể chuyển sang game TFT."];
+        [self flashStatus:@"Đang bật HUD nổi…"];
     } else {
-        [self flashStatus:err.localizedDescription ?: @"Không bật được PiP trên thiết bị này."];
+        [self flashStatus:err.localizedDescription ?: @"Không bật được PiP trên máy này."];
     }
 }
 
