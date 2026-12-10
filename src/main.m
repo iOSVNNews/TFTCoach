@@ -81,6 +81,8 @@ static UIColor *AccentForIcon(NSString *icon) {
         @"trash.fill": [UIColor colorWithRed:1.00 green:0.45 blue:0.45 alpha:1],
         @"doc.on.doc.fill": [UIColor colorWithRed:0.55 green:0.70 blue:1.00 alpha:1],
         @"curlybraces.square.fill": [UIColor colorWithRed:0.80 green:0.60 blue:1.00 alpha:1],
+        @"wand.and.stars": [UIColor colorWithRed:0.72 green:0.56 blue:1.00 alpha:1],
+        @"wand.and.stars.inverse": [UIColor colorWithRed:0.62 green:0.65 blue:0.72 alpha:1],
     };
     return m[icon] ?: [UIColor colorWithRed:0.55 green:0.75 blue:1.0 alpha:1];
 }
@@ -286,6 +288,12 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     NSTimer *_metaTimer;
     NSString *_lastThink;
     NSString *_lastDecision;
+    NSString *_hudAIText;        // câu hướng dẫn ngắn mới nhất của AI (hiện trên HUD/PiP)
+    NSString *_lastAIKey;        // đội + cấp + trạng thái lần AI tự chạy gần nhất
+    NSTimer *_autoAITimer;
+    BOOL _autoAI;
+    BOOL _autoAIRunning;
+    UIButton *_autoAIButton;
     NSString *_lastAlertKey;
     double _lastElapsedSecs;
     uint64_t _lastHookSeq;
@@ -312,6 +320,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
             _compIndex = tft_comp_find_by_id([ud stringForKey:@"selectedCompId"].UTF8String);
         }
         _alertsEnabled = ([ud objectForKey:@"alertsEnabled"] != nil) ? [ud boolForKey:@"alertsEnabled"] : YES;
+        _autoAI = ([ud objectForKey:@"autoAI"] != nil) ? [ud boolForKey:@"autoAI"] : YES;
         atomic_store(&_stop, false);
 
         tft_predictor_init(&_predictor);
@@ -323,6 +332,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 
 - (void)dealloc {
     [_hookTimer invalidate];
+    [_autoAITimer invalidate];
     [_metaTimer invalidate];
     [NSNotificationCenter.defaultCenter removeObserver:self];
 }
@@ -474,7 +484,10 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     _alertButton = [self gridButton:(_alertsEnabled ? TFTL(@"Báo: Bật", @"Alerts: On") : TFTL(@"Báo: Tắt", @"Alerts: Off"))
                                icon:(_alertsEnabled ? @"bell.badge.fill" : @"bell.slash.fill")
                              action:@selector(toggleAlerts)];
-    [_stack addArrangedSubview:[self rowOf:@[_pipButton, _alertButton]]];
+    _autoAIButton = [self gridButton:(_autoAI ? TFTL(@"AI tự động", @"Auto AI") : TFTL(@"AI: Tắt", @"AI: Off"))
+                                icon:(_autoAI ? @"wand.and.stars" : @"wand.and.stars.inverse")
+                              action:@selector(toggleAutoAI)];
+    [_stack addArrangedSubview:[self rowOf:@[_pipButton, _alertButton, _autoAIButton]]];
     [_stack addArrangedSubview:[self rowOf:@[
         [self gridButton:TFTL(@"Thắng", @"Won") icon:@"checkmark.seal.fill" action:@selector(recordRoundWon)],
         [self gridButton:TFTL(@"Thua", @"Lost") icon:@"xmark.octagon.fill" action:@selector(recordRoundLost)],
@@ -600,7 +613,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 
 #pragma mark Meta comps
 
-- (void)appForeground { [TFTMetaStore.shared refreshIfStale]; }
+- (void)appForeground { [TFTMetaStore.shared refreshIfStale]; [self scheduleAutoAI]; }
 
 - (void)showSelectedComp {
     if (_selectedComp) {
@@ -680,6 +693,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     }
     [ud setObject:_selectedCompId forKey:@"selectedMetaCompId"];
     _hudLevel = 0;
+    _hudAIText = nil;
     [self showSelectedComp];
     [self loadGuide];
 }
@@ -884,6 +898,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
             self->_usingGPU = gpu;
             gEngine = e;
             gUsingGPU = gpu;
+            dispatch_async(dispatch_get_main_queue(), ^{ [self scheduleAutoAI]; });
             if (e) {
                 self->_statusLabel.text = gpu ? TFTL(@"Model sẵn sàng (chạy bằng GPU).", @"Model ready (GPU).") : TFTL(@"Model sẵn sàng (chạy bằng CPU).", @"Model ready (CPU).");
             } else {
@@ -1078,6 +1093,7 @@ static bool OnPiece(const char *utf8, void *user) {
     }
     _lastThink = t;
     _lastDecision = compactDecision;
+    _hudAIText = [self shortAI:compactDecision];
     [self refreshHUDFromState];
     NSArray *metaAdv = TFTMetaAdvice(_selectedComp, _guide, [self effectiveLevel], _input.text ?: @"");
     if (_selectedComp && metaAdv.count && !knowledge) {
@@ -1193,6 +1209,7 @@ static bool OnPiece(const char *utf8, void *user) {
     TFTGlobalInputText = _input.text ?: @"";
     _hudPreview.model = [self buildHUDModel];
     [_pip refreshFrame];
+    [self scheduleAutoAI];
     [self maybeDispatchRealTimeAlert];
 }
 
@@ -1269,7 +1286,9 @@ static bool OnPiece(const char *utf8, void *user) {
         case TFT_ECON_LEVEL: m.alertColor = [UIColor colorWithRed:0.47 green:0.73 blue:1.0 alpha:1]; break;
         default: m.alertColor = [UIColor colorWithRed:0.38 green:0.88 blue:0.56 alpha:1]; break;
     }
-    if (_lastDecision.length) m.decision = [@"AI: " stringByAppendingString:_lastDecision];
+    if (_autoAIRunning) m.decision = TFTL(@"AI: đang nghĩ hướng dẫn cho cấp này…", @"AI: thinking about this level…");
+    else if (_hudAIText.length) m.decision = [@"AI: " stringByAppendingString:_hudAIText];
+    else if (_lastDecision.length) m.decision = [@"AI: " stringByAppendingString:_lastDecision];
     NSArray *adv = TFTMetaAdvice(_selectedComp, _guide, L, _input.text ?: @"");
     NSMutableArray *shortAdv = [NSMutableArray array];
     for (NSString *a in adv) if (![a hasPrefix:@"ℹ️"] && ![a hasPrefix:@"🎒"]) [shortAdv addObject:a];
@@ -1339,9 +1358,94 @@ static bool OnPiece(const char *utf8, void *user) {
             [self updateAskButton];
             NSString *a = StripThink(j.raw);
             if (n < 0) a = [TFTL(@"Lỗi: ", @"Error: ") stringByAppendingString:errMsg];
+            if (n >= 0 && a.length) {
+                self->_hudAIText = [self shortAI:a];
+                self->_hudPreview.model = [self buildHUDModel];
+                [self->_pip refreshFrame];
+            }
             j.update(a.length ? a : TFTL(@"(AI không trả lời, thử lại.)", @"(No answer, try again.)"), YES);
         });
     });
+}
+
+#pragma mark Auto AI
+
+// Rút gọn câu trả lời của AI thành 1–2 câu cho HUD.
+- (NSString *)shortAI:(NSString *)text {
+    NSString *t = [[text stringByReplacingOccurrencesOfString:@"\n" withString:@" "] stringByReplacingOccurrencesOfString:@"*" withString:@""];
+    t = [t stringByReplacingOccurrencesOfString:@"#" withString:@""];
+    while ([t containsString:@"  "]) t = [t stringByReplacingOccurrencesOfString:@"  " withString:@" "];
+    t = [t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    NSMutableString *out = [NSMutableString string];
+    __block NSInteger sentences = 0;
+    [t enumerateSubstringsInRange:NSMakeRange(0, t.length) options:NSStringEnumerationBySentences usingBlock:^(NSString *sub, NSRange r, NSRange er, BOOL *stop) {
+        [out appendString:sub];
+        if (++sentences >= 2 || out.length > 110) *stop = YES;
+    }];
+    NSString *res = out.length ? out : t;
+    if (res.length > 160) res = [[res substringToIndex:157] stringByAppendingString:@"…"];
+    return [res stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+- (void)toggleAutoAI {
+    _autoAI = !_autoAI;
+    [NSUserDefaults.standardUserDefaults setBool:_autoAI forKey:@"autoAI"];
+    UIButtonConfiguration *c = _autoAIButton.configuration;
+    c.title = _autoAI ? TFTL(@"AI tự động", @"Auto AI") : TFTL(@"AI: Tắt", @"AI: Off");
+    c.image = [UIImage systemImageNamed:_autoAI ? @"wand.and.stars" : @"wand.and.stars.inverse"];
+    _autoAIButton.configuration = c;
+    [self applyFontToButton:_autoAIButton bold:NO];
+    _lastAIKey = nil;
+    if (_autoAI) {
+        [self flashStatus:TFTL(@"AI sẽ tự hướng dẫn mỗi khi bạn đổi cấp, đổi đội hoặc sửa ván.", @"AI will guide you whenever you change level, comp or game state.")];
+        [self scheduleAutoAI];
+    } else {
+        [_autoAITimer invalidate];
+        [self flashStatus:TFTL(@"Đã tắt AI tự động.", @"Auto AI off.")];
+    }
+}
+
+- (NSString *)autoAIKey {
+    return [NSString stringWithFormat:@"%@|%ld|%lu|%@", _selectedComp.compId ?: @"-", (long)[self effectiveLevel],
+            (unsigned long)(_input.text ?: @"").hash, TFTLangCode()];
+}
+
+// Chờ 3 giây sau thay đổi cuối rồi mới chạy (đỡ tốn pin khi đang gõ).
+- (void)scheduleAutoAI {
+    if (!_autoAI || !_selectedComp || !_engine) return;
+    NSString *key = [self autoAIKey];
+    if ([key isEqualToString:_lastAIKey]) return;
+    [_autoAITimer invalidate];
+    __weak typeof(self) weakSelf = self;
+    _autoAITimer = [NSTimer scheduledTimerWithTimeInterval:3.0 repeats:NO block:^(NSTimer *t) {
+        (void)t;
+        [weakSelf runAutoAI];
+    }];
+}
+
+- (void)runAutoAI {
+    if (!_autoAI || !_selectedComp || !_engine) return;
+    // Model chạy bằng GPU chỉ khi app đang mở; khi ở nền thì đợi quay lại app.
+    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive || _busy) {
+        __weak typeof(self) weakSelf = self;
+        _autoAITimer = [NSTimer scheduledTimerWithTimeInterval:4.0 repeats:NO block:^(NSTimer *t) { (void)t; [weakSelf runAutoAI]; }];
+        return;
+    }
+    NSString *key = [self autoAIKey];
+    if ([key isEqualToString:_lastAIKey]) return;
+    _lastAIKey = key;
+    TFTCompGuide *guide = _guide ?: [TFTMetaStore.shared fallbackGuideForComp:_selectedComp];
+    NSString *prompt = [TFTLevelPrompt(_selectedComp, guide, [self effectiveLevel]) stringByAppendingString:
+                        TFTL(@"\nTrả lời tối đa 2 câu ngắn, đi thẳng vào việc cần làm ngay. /no_think",
+                             @"\nAnswer in at most 2 short sentences, only what to do right now. /no_think")];
+    _autoAIRunning = YES;
+    _hudPreview.model = [self buildHUDModel];
+    [self runLevelAI:prompt update:^(NSString *text, BOOL done) {
+        if (!done) return;
+        self->_autoAIRunning = NO;
+        self->_hudPreview.model = [self buildHUDModel];
+        [self->_pip refreshFrame];
+    }];
 }
 
 - (void)viewDidAppear:(BOOL)animated {

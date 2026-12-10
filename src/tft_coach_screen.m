@@ -369,7 +369,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
 
     CGFloat footerH = m.footer.length ? ceil(fs * 1.05) : 0;
     NSInteger textLines = (m.metaLine.length ? 1 : 0) + (m.decision.length ? 1 : 0);
-    CGFloat decisionH = m.decision.length ? lineH : 0;
+    CGFloat decisionH = m.decision.length ? lineH * 2 : 0;
     CGFloat metaH = m.metaLine.length ? lineH : 0;
     (void)textLines;
     CGFloat avail = h - y - footerH - decisionH - metaH - p * 0.6;
@@ -382,7 +382,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
         y += lineH;
     }
     if (m.decision.length) {
-        DrawText(m.decision, CGRectMake(p, y, w - 2 * p, decisionH), med, cyan, NSTextAlignmentLeft, 1);
+        DrawText(m.decision, CGRectMake(p, y, w - 2 * p, decisionH), med, cyan, NSTextAlignmentLeft, 2);
         y += decisionH;
     }
     if (m.footer.length) DrawText(m.footer, CGRectMake(p, h - footerH - p * 0.5, w - 2 * p, footerH), small, dim, NSTextAlignmentLeft, 1);

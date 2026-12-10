@@ -50,6 +50,7 @@ Dữ liệu theo cấp lấy từ MetaTFT (thống kê trận thật). Đội c�
 | **Thẻ HUD** (khung tối) | Gọn: tên đội, cấp + vòng lên cấp, lời khuyên vàng/roll, **bàn cờ lục giác có tướng đúng ô** kèm trang bị, dòng **gợi ý theo meta** (mua/bán/lên sân), quyết định AI, rank/vàng/máu. Chạm để mở trang theo cấp. |
 | **Khung kinh tế** (xanh/cam) | Lời khuyên giữ vàng / lên cấp / roll theo đội đang theo. |
 | **HUD nổi** | Bật khung nổi (Hình trong hình) để xem khi đang chơi game. |
+| **AI tự động** | Bật thì AI tự viết 1–2 câu hướng dẫn lên HUD và khung nổi mỗi khi bạn đổi cấp, đổi đội hoặc sửa trạng thái ván (chờ 3 giây sau lần sửa cuối). Câu trả lời của nút “Hỏi AI cách đánh LvX” cũng hiện lên HUD. Bấm lần nữa để tắt. |
 | **Báo: Bật/Tắt** | Rung + thông báo khi đến lúc roll hoặc shop có tướng cần. |
 | **Thắng / Thua / Ghi trận** | Ghi kết quả để model dự đoán tự học theo cách bạn chơi. |
 | **Đội hình đang theo** | Ảnh tướng, số sao, trang bị, tên đồ, lõi gợi ý. Chạm để đổi đội. |
@@ -145,7 +146,7 @@ Lưu ý: model chỉ biết TFT Set 19 (patch 19.1), đôi khi chọn carry / gh
 
 - **Comps tab** – a mini lolchess.gg: meta comps with tiers, champion portraits, stars, items and stats. Tap a comp for its detail page.
 - **Comp detail** – tabs **Lv5–Lv10** with a **4×7 hex board** showing exactly which hex each unit goes on (plus items and stars), meta buy/sell/field tips read from your game state, when to level (e.g. *Lv8 at 4-2*), main roll level 🔥, how-to-play tips, **Ask AI** for that level, recommended **augments** (icons, tiers) and **core items**. Tap **Follow** to use the comp everywhere.
-- **HUD & AI tab** – a clean HUD with the comp, level, save/roll advice and the current level's champions; economy alerts; on-device AI.
+- **HUD & AI tab** – a clean HUD with the comp, level, save/roll advice and the current level's champions; economy alerts; on-device AI. **Auto AI** writes a 1–2 sentence tip onto the HUD and PiP whenever you change level, comp or game state.
 - **✨ floating button** – drag it anywhere; tap to open the followed comp at your current level.
 - **Floating HUD (Picture in Picture)** – stays on top of TFT. Use the PiP skip buttons to change level, and the expand button to jump to the level coach.
 - **EN / VI** button switches the whole app and meta data between English and Vietnamese.
