@@ -1,5 +1,5 @@
-import os, plistlib, shutil, sys, zipfile
-from PIL import Image, ImageDraw, ImageFont
+import math, os, plistlib, shutil, sys, zipfile
+from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
 BASE = os.path.dirname(os.path.abspath(__file__))
 BIN = os.environ.get("TFTCOACH_BIN", os.path.join(BASE, "out", "TFTCoach"))
@@ -21,25 +21,96 @@ def load_font(size):
     return ImageFont.load_default()
 
 
+def lerp(a, b, t): return tuple(int(a[i] + (b[i] - a[i]) * t) for i in range(3))
+
+def gradient(size, c1, c2, c3):
+    # diagonal 3-stop gradient
+    base = Image.new('RGB', (size, size))
+    px = base.load()
+    for y in range(size):
+        for x in range(size):
+            t = (x + y) / (2.0 * (size - 1))
+            px[x, y] = lerp(c1, c2, t * 2) if t < 0.5 else lerp(c2, c3, (t - 0.5) * 2)
+    return base
+
+def hexagon(cx, cy, r, rot=-90):
+    return [(cx + r * math.cos(math.radians(rot + 60 * k)), cy + r * math.sin(math.radians(rot + 60 * k))) for k in range(6)]
+
+def star4(cx, cy, r, inner=0.28):
+    pts = []
+    for k in range(8):
+        a = math.radians(-90 + 45 * k)
+        rr = r if k % 2 == 0 else r * inner
+        pts.append((cx + rr * math.cos(a), cy + rr * math.sin(a)))
+    return pts
+
 def icon(size):
-    s = 1024
-    im = Image.new("RGB", (s, s), (18, 28, 52))
-    d = ImageDraw.Draw(im)
-    for y in range(s):  # vertical gradient
-        t = y / s
-        d.line([(0, y), (s, y)], fill=(int(18 + 30 * t), int(28 + 20 * t), int(52 + 60 * t)))
-    import math
-    cx, cy, r = s / 2, s / 2 - 40, 330
-    hexpts = [(cx + r * math.cos(math.radians(60 * i - 90)), cy + r * math.sin(math.radians(60 * i - 90))) for i in range(6)]
-    d.polygon(hexpts, fill=(232, 182, 72))
-    r2 = r - 46
-    hex2 = [(cx + r2 * math.cos(math.radians(60 * i - 90)), cy + r2 * math.sin(math.radians(60 * i - 90))) for i in range(6)]
-    d.polygon(hex2, fill=(24, 36, 70))
-    f = load_font(230)
-    d.text((cx, cy + 8), "AI", font=f, fill=(232, 182, 72), anchor="mm")
-    f2 = load_font(120)
-    d.text((cx, s - 150), "COACH", font=f2, fill=(240, 240, 245), anchor="mm")
-    return im.resize((size, size), Image.LANCZOS)
+    """Icon hiện đại: nền gradient tím-xanh, khiên lục giác vàng, ngôi sao AI phát sáng."""
+    S = 1024 * 2
+    # background
+    bg = gradient(256, (58, 30, 130), (16, 18, 52), (6, 110, 150)).resize((S, S), Image.BICUBIC)
+    # radial glow in center
+    glow = Image.new('L', (S, S), 0)
+    d = ImageDraw.Draw(glow)
+    d.ellipse([S * 0.18, S * 0.14, S * 0.82, S * 0.78], fill=150)
+    glow = glow.filter(ImageFilter.GaussianBlur(S * 0.12))
+    bg = Image.composite(Image.new('RGB', (S, S), (120, 90, 255)), bg, glow.point(lambda v: int(v * 0.55)))
+
+    cx, cy = S / 2, S / 2
+    layer = Image.new('RGBA', (S, S), (0, 0, 0, 0))
+    d = ImageDraw.Draw(layer)
+    # honeycomb of small hexes (board feel)
+    r_small = S * 0.085
+    w = r_small * math.sqrt(3)
+    for row in range(-3, 4):
+        for col in range(-4, 5):
+            x = cx + col * w + (w / 2 if row % 2 else 0)
+            y = cy + row * r_small * 1.5
+            dist = math.hypot(x - cx, y - cy)
+            if dist > S * 0.40: continue
+            a = max(0, int(70 - dist / S * 150))
+            d.polygon(hexagon(x, y, r_small * 0.9), outline=(170, 200, 255, a), width=int(S * 0.004))
+    # big hex shield: gold ring
+    R = S * 0.33
+    ring = Image.new('RGBA', (S, S), (0, 0, 0, 0))
+    rd = ImageDraw.Draw(ring)
+    rd.polygon(hexagon(cx, cy, R), fill=(255, 205, 90, 255))
+    rd.polygon(hexagon(cx, cy, R * 0.86), fill=(0, 0, 0, 0))
+    # gold gradient on ring
+    goldgrad = gradient(128, (255, 236, 160), (240, 170, 60), (190, 110, 30)).resize((S, S))
+    ring_rgb = Image.composite(goldgrad, Image.new('RGB', (S, S)), ring.split()[3])
+    ring = Image.merge('RGBA', (*ring_rgb.split(), ring.split()[3]))
+    # inner glass
+    inner = Image.new('RGBA', (S, S), (0, 0, 0, 0))
+    idr = ImageDraw.Draw(inner)
+    idr.polygon(hexagon(cx, cy, R * 0.86), fill=(18, 20, 52, 235))
+    # ring glow shadow
+    shadow = Image.new('L', (S, S), 0)
+    ImageDraw.Draw(shadow).polygon(hexagon(cx, cy, R * 1.02), fill=255)
+    shadow = shadow.filter(ImageFilter.GaussianBlur(S * 0.03))
+    out = bg.convert('RGBA')
+    out = Image.alpha_composite(out, layer)
+    out = Image.alpha_composite(out, Image.merge('RGBA', (*Image.new('RGB', (S, S), (255, 180, 60)).split(), shadow.point(lambda v: int(v * 0.45)))))
+    out = Image.alpha_composite(out, inner)
+    out = Image.alpha_composite(out, ring)
+    # sparkle: big 4-point star with cyan->white glow
+    st = Image.new('L', (S, S), 0)
+    ImageDraw.Draw(st).polygon(star4(cx, cy - S * 0.01, R * 0.62, 0.24), fill=255)
+    st_glow = st.filter(ImageFilter.GaussianBlur(S * 0.035))
+    out = Image.alpha_composite(out, Image.merge('RGBA', (*Image.new('RGB', (S, S), (90, 220, 255)).split(), st_glow.point(lambda v: int(v * 0.9)))))
+    stargrad = gradient(128, (255, 255, 255), (200, 245, 255), (120, 210, 255)).resize((S, S))
+    out = Image.alpha_composite(out, Image.merge('RGBA', (*stargrad.split(), st)))
+    # small sparkles
+    for (dx, dy, rr) in [(0.20, -0.20, 0.09), (-0.19, 0.17, 0.06)]:
+        s2 = Image.new('L', (S, S), 0)
+        ImageDraw.Draw(s2).polygon(star4(cx + S * dx, cy + S * dy, S * rr, 0.25), fill=255)
+        out = Image.alpha_composite(out, Image.merge('RGBA', (*Image.new('RGB', (S, S), (255, 226, 140)).split(), s2)))
+    # top gloss
+    gloss = Image.new('L', (S, S), 0)
+    ImageDraw.Draw(gloss).ellipse([-S * 0.3, -S * 0.75, S * 1.3, S * 0.42], fill=255)
+    gloss = gloss.filter(ImageFilter.GaussianBlur(S * 0.02))
+    out = Image.alpha_composite(out, Image.merge('RGBA', (*Image.new('RGB', (S, S), (255, 255, 255)).split(), gloss.point(lambda v: int(v * 0.07)))))
+    return out.convert('RGB').resize((size, size), Image.LANCZOS)
 
 
 def build(name, with_model):

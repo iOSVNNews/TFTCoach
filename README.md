@@ -32,7 +32,9 @@ App có 2 tab ở dưới cùng và 1 **nút tròn nổi ✨**:
 ### Trang chi tiết đội (theo cấp)
 
 - Đội hình cuối kèm ảnh, sao, trang bị.
-- **Tab Lv5 · Lv6 · Lv7 · Lv8 · Lv9 · Lv10**: chạm để xem đội nên ra sân ở từng cấp (tướng mới thêm có dấu **+**), vòng nên lên cấp (vd *Lên Lv8 ở 4-2*) và cấp roll chính 🔥.
+- **Tab Lv5 · Lv6 · Lv7 · Lv8 · Lv9 · Lv10**: chạm để xem đội nên ra sân ở từng cấp, vòng nên lên cấp (vd *Lên Lv8 ở 4-2*) và cấp roll chính 🔥.
+- **Bàn cờ lục giác 4×7** như trong game: mỗi tướng nằm đúng ô cần xếp (hàng trên cùng = hàng đầu gần địch), có ảnh, sao, 3 ô trang bị, viền màu theo giá. Bên dưới là lưới tướng có tên (tướng mới thêm có dấu **+**).
+- **Gợi ý theo meta (từ ván của bạn)**: đọc Shop / Trên sàn / Hàng chờ trong khung nhập ở tab HUD & AI rồi ghi rõ **Mua** gì, **Bán** tướng ngoài đội nào, **Đưa lên sân** ai, **còn thiếu** ai cho cấp này, **dồn đồ** cho carry nào.
 - **Cách đánh ở cấp này**: giữ vàng hay roll, ghép đồ cho ai, ai đứng hàng trước.
 - **Hỏi AI cách đánh LvX**: model trong máy trả lời theo đúng đội và cấp đang xem.
 - **Lõi gợi ý** có icon, tier (S/A/B) và mô tả; **Trang bị chủ lực** có icon từng món.
@@ -45,7 +47,7 @@ Dữ liệu theo cấp lấy từ MetaTFT (thống kê trận thật). Đội c�
 | Phần | Công dụng |
 |---|---|
 | **A− / A+** (góc phải trên) | Thu nhỏ / phóng to chữ toàn app. |
-| **Thẻ HUD** (khung tối) | Gọn: tên đội, cấp + vòng lên cấp, lời khuyên vàng/roll, **ảnh tướng của cấp đang xem** kèm trang bị, quyết định AI, rank/vàng/máu. Chạm để mở trang theo cấp. |
+| **Thẻ HUD** (khung tối) | Gọn: tên đội, cấp + vòng lên cấp, lời khuyên vàng/roll, **bàn cờ lục giác có tướng đúng ô** kèm trang bị, dòng **gợi ý theo meta** (mua/bán/lên sân), quyết định AI, rank/vàng/máu. Chạm để mở trang theo cấp. |
 | **Khung kinh tế** (xanh/cam) | Lời khuyên giữ vàng / lên cấp / roll theo đội đang theo. |
 | **HUD nổi** | Bật khung nổi (Hình trong hình) để xem khi đang chơi game. |
 | **Báo: Bật/Tắt** | Rung + thông báo khi đến lúc roll hoặc shop có tướng cần. |
@@ -95,7 +97,7 @@ Nếu khung nổi không hiện:
 
 1. Bấm **Chế độ** để chọn: *Kế hoạch vòng*, *Kinh tế*, *Chọn lõi*, *Ai cầm đồ*, *Hỏi đáp*.
 2. Bấm **Mẫu** để xem đúng định dạng, sửa số liệu theo ván của bạn (vòng, cấp, vàng, máu, shop...).
-3. Bấm **HỎI MODEL**. Kết quả được dịch sang tiếng Việt dễ đọc; **Chép bản gốc** để lấy JSON.
+3. Bấm **HỎI MODEL**. Câu hỏi gửi AI tự kèm đội meta đang theo, đội hình của cấp hiện tại và gợi ý mua/bán, để AI trả lời bám theo meta. Kết quả có thêm mục **📌 Theo meta đã chọn**. **Chép bản gốc** để lấy JSON.
 
 Lưu ý: model chỉ biết TFT Set 19 (patch 19.1), đôi khi chọn carry / ghép đồ chưa chuẩn. Hãy đối chiếu với đội meta ở trên.
 
@@ -142,7 +144,7 @@ Lưu ý: model chỉ biết TFT Set 19 (patch 19.1), đôi khi chọn carry / gh
 **TFT Coach** is an iPhone companion for Teamfight Tactics. It runs the **TFT-Qwen3-0.6B** model on-device and shows an **auto-updating meta** from lolchess.gg and MetaTFT.
 
 - **Comps tab** – a mini lolchess.gg: meta comps with tiers, champion portraits, stars, items and stats. Tap a comp for its detail page.
-- **Comp detail** – tabs **Lv5–Lv10** with the board to field at each level (new units marked **+**), when to level (e.g. *Lv8 at 4-2*), main roll level 🔥, how-to-play tips, **Ask AI** for that level, recommended **augments** (icons, tiers) and **core items**. Tap **Follow** to use the comp everywhere.
+- **Comp detail** – tabs **Lv5–Lv10** with a **4×7 hex board** showing exactly which hex each unit goes on (plus items and stars), meta buy/sell/field tips read from your game state, when to level (e.g. *Lv8 at 4-2*), main roll level 🔥, how-to-play tips, **Ask AI** for that level, recommended **augments** (icons, tiers) and **core items**. Tap **Follow** to use the comp everywhere.
 - **HUD & AI tab** – a clean HUD with the comp, level, save/roll advice and the current level's champions; economy alerts; on-device AI.
 - **✨ floating button** – drag it anywhere; tap to open the followed comp at your current level.
 - **Floating HUD (Picture in Picture)** – stays on top of TFT. Use the PiP skip buttons to change level, and the expand button to jump to the level coach.

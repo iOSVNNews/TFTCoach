@@ -7,6 +7,7 @@ NSString *const TFTLevelChangedNotification = @"TFTLevelChangedNotification";
 void (^TFTGlobalAskAI)(NSString *, void (^)(NSString *, BOOL)) = nil;
 NSInteger TFTGlobalCurrentLevel = 0;
 NSString *TFTGlobalStateText = nil;
+NSString *TFTGlobalInputText = nil;
 
 #pragma mark - Tips
 
@@ -113,9 +114,215 @@ NSString *TFTLevelPrompt(TFTMetaComp *comp, TFTCompGuide *guide, NSInteger L) {
         for (NSUInteger i = 0; i < MIN(guide.augments.count, 5); i++) [a addObject:guide.augments[i].name];
         [p appendFormat:@"Lõi gợi ý: %@.\n", [a componentsJoinedByString:@", "]];
     }
-    [p appendString:TFTL(@"Hướng dẫn ngắn gọn cách đánh ở cấp này: giữ vàng hay roll, ưu tiên mua tướng nào, ghép đồ cho ai, xếp ai hàng trước.",
-                         @"Answer in English. Briefly explain how to play at this level: save or roll, which units to buy, who gets items, who goes in the frontline.")];
+    NSArray *adv = TFTMetaAdvice(comp, guide, L, TFTGlobalInputText ?: @"");
+    if (adv.count) [p appendFormat:@"Gợi ý theo meta: %@\n", [adv componentsJoinedByString:@"; "]];
+    [p appendString:TFTL(@"Chỉ đề xuất tướng thuộc đội meta trên. Hướng dẫn ngắn gọn cách đánh ở cấp này: giữ vàng hay roll, ưu tiên mua tướng nào, ghép đồ cho ai, xếp ai hàng trước.",
+                         @"Only suggest units from the meta comp above. Answer in English. Briefly explain how to play at this level: save or roll, which units to buy, who gets items, who goes in the frontline.")];
     return p;
+}
+
+
+#pragma mark - Hex board
+
+static UIBezierPath *HexPath(CGFloat cx, CGFloat cy, CGFloat r) {
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    for (int k = 0; k < 6; k++) {
+        CGFloat a = (CGFloat)(-M_PI_2 + k * M_PI / 3.0);
+        CGPoint pt = CGPointMake(cx + r * cos(a), cy + r * sin(a));
+        if (k == 0) [p moveToPoint:pt]; else [p addLineToPoint:pt];
+    }
+    [p closePath];
+    return p;
+}
+
+CGSize TFTHexBoardSizeForWidth(CGFloat width) {
+    CGFloat W = width / 7.5;
+    return CGSizeMake(width, ceil(W * 1.1547 * 3.25) + 2);
+}
+
+void TFTDrawHexBoard(NSArray<TFTMetaUnit *> *units, CGRect rect) {
+    CGFloat W = rect.size.width / 7.5;
+    CGFloat H = W * 1.1547;
+    if (H * 3.25 > rect.size.height) { H = rect.size.height / 3.25; W = H / 1.1547; }
+    CGFloat boardW = W * 7.5, r = H / 2.0, vstep = H * 0.75;
+    CGFloat x0 = rect.origin.x + (rect.size.width - boardW) / 2.0;
+    CGFloat y0 = rect.origin.y + (rect.size.height - H * 3.25) / 2.0;
+    NSMutableDictionary *byPos = [NSMutableDictionary dictionary];
+    for (TFTMetaUnit *u in units) if (u.pos >= 0 && u.pos < 28) byPos[@(u.pos)] = u;
+    CGContextRef ctx = UIGraphicsGetCurrentContext();
+    UIColor *gold = [UIColor colorWithRed:1 green:0.84 blue:0.3 alpha:1];
+    for (NSInteger row = 0; row < 4; row++) {
+        for (NSInteger col = 0; col < 7; col++) {
+            CGFloat cx = x0 + W / 2.0 + col * W + ((row % 2) ? W / 2.0 : 0);
+            CGFloat cy = y0 + r + row * vstep;
+            TFTMetaUnit *u = byPos[@(row * 7 + col)];
+            UIBezierPath *hex = HexPath(cx, cy, r - 1.2);
+            if (!u) {
+                [[UIColor colorWithWhite:1 alpha:0.07] setFill];
+                [hex fill];
+                [[UIColor colorWithWhite:1 alpha:0.16] setStroke];
+                hex.lineWidth = 1;
+                [hex stroke];
+                continue;
+            }
+            CGContextSaveGState(ctx);
+            [hex addClip];
+            UIImage *img = [TFTImageLoader cachedImageForURL:u.imageURL];
+            CGRect box = CGRectMake(cx - W / 2.0, cy - r, W, H);
+            if (img) {
+                CGFloat sc = MAX(box.size.width / img.size.width, box.size.height / img.size.height);
+                CGSize sz = CGSizeMake(img.size.width * sc, img.size.height * sc);
+                [img drawInRect:CGRectMake(cx - sz.width / 2, cy - sz.height / 2, sz.width, sz.height)];
+            } else {
+                [[UIColor colorWithWhite:0.22 alpha:1] setFill];
+                UIRectFill(box);
+            }
+            if (W >= 50 && u.name.length) {
+                CGRect band = CGRectMake(box.origin.x, cy + r * 0.38, W, r * 0.4);
+                [[UIColor colorWithWhite:0 alpha:0.55] setFill];
+                UIRectFillUsingBlendMode(band, kCGBlendModeNormal);
+                NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new];
+                ps.alignment = NSTextAlignmentCenter;
+                ps.lineBreakMode = NSLineBreakByTruncatingTail;
+                [u.name drawInRect:CGRectInset(band, 2, 0) withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:MAX(8, W * 0.17) weight:UIFontWeightBold],
+                                                                            NSForegroundColorAttributeName: UIColor.whiteColor, NSParagraphStyleAttributeName: ps}];
+            }
+            CGContextRestoreGState(ctx);
+            hex.lineWidth = MAX(1.5, W * 0.075);
+            [TFTCostColor(u.cost) setStroke];
+            [hex stroke];
+            if (u.star >= 2) {
+                NSString *stars = u.star >= 3 ? @"★★★" : @"★★";
+                NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new];
+                ps.alignment = NSTextAlignmentCenter;
+                NSShadow *sh = [NSShadow new]; sh.shadowColor = UIColor.blackColor; sh.shadowBlurRadius = 2;
+                [stars drawInRect:CGRectMake(cx - W / 2, cy - r - W * 0.06, W, W * 0.3)
+                   withAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:MAX(7, W * 0.2) weight:UIFontWeightHeavy],
+                                    NSForegroundColorAttributeName: gold, NSParagraphStyleAttributeName: ps, NSShadowAttributeName: sh}];
+            }
+            NSUInteger ni = MIN(u.items.count, 3);
+            CGFloat is = W * 0.27;
+            CGFloat ix = cx - ni * is / 2.0, iy = cy + r * 0.02 + (W >= 50 ? -r * 0.4 : r * 0.28);
+            for (NSUInteger k = 0; k < ni; k++) {
+                CGRect ir = CGRectMake(ix + k * is, iy, is - 1, is - 1);
+                UIImage *ii = [TFTImageLoader cachedImageForURL:u.items[k].imageURL];
+                [[UIColor colorWithWhite:0 alpha:0.6] setFill];
+                UIRectFill(CGRectInset(ir, -0.5, -0.5));
+                if (ii) [ii drawInRect:ir];
+            }
+        }
+    }
+}
+
+@implementation TFTHexBoardView
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = [UIColor colorWithRed:0.05 green:0.07 blue:0.11 alpha:1];
+        self.layer.cornerRadius = 12;
+        self.contentMode = UIViewContentModeRedraw;
+        [[self.heightAnchor constraintEqualToAnchor:self.widthAnchor multiplier:0.52] setActive:YES];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(setNeedsDisplay) name:TFTImageLoaderDidLoadNotification object:nil];
+    }
+    return self;
+}
+- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
+- (void)setUnits:(NSArray<TFTMetaUnit *> *)units { _units = [units copy]; [self setNeedsDisplay]; }
+- (void)drawRect:(CGRect)rect {
+    (void)rect;
+    TFTDrawHexBoard(_units ?: @[], CGRectInset(self.bounds, 6, 6));
+}
+@end
+
+#pragma mark - Meta advice
+
+static NSString *NormN(NSString *n) {
+    NSString *s = [n.lowercaseString stringByFoldingWithOptions:NSDiacriticInsensitiveSearch locale:nil];
+    NSMutableString *o = [NSMutableString string];
+    for (NSUInteger i = 0; i < s.length; i++) {
+        unichar c = [s characterAtIndex:i];
+        if ([NSCharacterSet.alphanumericCharacterSet characterIsMember:c]) [o appendFormat:@"%C", c];
+    }
+    return o;
+}
+
+// Lấy danh sách tên tướng sau nhãn (vd "Shop:", "Trên sàn:") — bỏ phần sao, giá, [đồ].
+static NSArray<NSString *> *UnitsAfter(NSString *text, NSArray<NSString *> *labels) {
+    for (NSString *line in [text componentsSeparatedByString:@"\n"]) {
+        NSString *low = line.lowercaseString;
+        for (NSString *lab in labels) {
+            NSRange r = [low rangeOfString:lab];
+            if (r.location == NSNotFound) continue;
+            NSString *rest = [line substringFromIndex:NSMaxRange(r)];
+            NSMutableString *clean = [NSMutableString string];
+            int depth = 0;
+            for (NSUInteger i = 0; i < rest.length; i++) {
+                unichar c = [rest characterAtIndex:i];
+                if (c == '[' || c == '(') depth++;
+                else if (c == ']' || c == ')') depth = MAX(0, depth - 1);
+                else if (depth == 0) [clean appendFormat:@"%C", c];
+            }
+            NSMutableArray *out = [NSMutableArray array];
+            for (NSString *tok in [clean componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@",;."]]) {
+                NSString *t = [tok stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+                NSRange cut = [t rangeOfCharacterFromSet:[NSCharacterSet characterSetWithCharactersInString:@"0123456789★*"]];
+                if (cut.location != NSNotFound) t = [t substringToIndex:cut.location];
+                t = [t stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+                if (t.length >= 2 && ![t.lowercaseString isEqualToString:@"không"] && ![t.lowercaseString isEqualToString:@"none"]) [out addObject:t];
+            }
+            return out;
+        }
+    }
+    return @[];
+}
+
+NSArray<NSString *> *TFTMetaAdvice(TFTMetaComp *comp, TFTCompGuide *guide, NSInteger level, NSString *text) {
+    if (!comp) return @[];
+    NSMutableDictionary *compUnits = [NSMutableDictionary dictionary];
+    for (TFTMetaUnit *u in comp.units) compUnits[NormN(u.name)] = u;
+    NSArray *levelBoard = guide ? [guide boardForLevel:level] : comp.units;
+    NSMutableSet *levelSet = [NSMutableSet set];
+    for (TFTMetaUnit *u in levelBoard) { [levelSet addObject:NormN(u.name)]; if (!compUnits[NormN(u.name)]) compUnits[NormN(u.name)] = u; }
+
+    NSArray *shop = UnitsAfter(text ?: @"", @[@"shop:", @"cửa hàng:"]);
+    NSArray *board = UnitsAfter(text ?: @"", @[@"trên sàn:", @"board:", @"trên sân:"]);
+    NSArray *bench = UnitsAfter(text ?: @"", @[@"hàng chờ:", @"bench:"]);
+    NSMutableSet *owned = [NSMutableSet set];
+    for (NSString *n in [board arrayByAddingObjectsFromArray:bench]) [owned addObject:NormN(n)];
+
+    NSMutableArray *buy = [NSMutableArray array], *sell = [NSMutableArray array], *up = [NSMutableArray array], *down = [NSMutableArray array];
+    NSMutableSet *seenBuy = [NSMutableSet set];
+    for (NSString *n in shop) {
+        NSString *k = NormN(n);
+        if (compUnits[k] && ![seenBuy containsObject:k]) {
+            [seenBuy addObject:k];
+            [buy addObject:[owned containsObject:k] ? [NSString stringWithFormat:TFTL(@"%@ (nâng sao)", @"%@ (upgrade)"), n] : n];
+        }
+    }
+    for (NSString *n in bench) {
+        NSString *k = NormN(n);
+        if (!compUnits[k]) [sell addObject:n];
+        else if ([levelSet containsObject:k]) [up addObject:n];
+    }
+    for (NSString *n in board) if (![levelSet containsObject:NormN(n)] && !compUnits[NormN(n)]) [down addObject:n];
+    NSMutableSet *have = [NSMutableSet set];
+    for (NSString *n in board) [have addObject:NormN(n)];
+    for (NSString *n in bench) [have addObject:NormN(n)];
+    NSMutableArray *missing = [NSMutableArray array];
+    for (TFTMetaUnit *u in levelBoard) if (![have containsObject:NormN(u.name)]) [missing addObject:u.name];
+
+    NSMutableArray *out = [NSMutableArray array];
+    if (buy.count) [out addObject:[NSString stringWithFormat:TFTL(@"🛒 Mua: %@", @"🛒 Buy: %@"), [buy componentsJoinedByString:@", "]]];
+    if (sell.count) [out addObject:[NSString stringWithFormat:TFTL(@"💸 Bán (ngoài đội): %@", @"💸 Sell (off-comp): %@"), [sell componentsJoinedByString:@", "]]];
+    if (up.count) [out addObject:[NSString stringWithFormat:TFTL(@"⬆️ Đưa lên sân: %@%@", @"⬆️ Field: %@%@"), [up componentsJoinedByString:@", "],
+                                  down.count ? [NSString stringWithFormat:TFTL(@" (thay %@)", @" (replace %@)"), [down componentsJoinedByString:@", "]] : @""]];
+    else if (down.count) [out addObject:[NSString stringWithFormat:TFTL(@"🔄 Tạm giữ, thay dần: %@", @"🔄 Placeholders to replace: %@"), [down componentsJoinedByString:@", "]]];
+    if (missing.count && (board.count || bench.count))
+        [out addObject:[NSString stringWithFormat:TFTL(@"🎯 Còn thiếu cho Lv%ld: %@", @"🎯 Still need for Lv%ld: %@"), (long)level, [missing componentsJoinedByString:@", "]]];
+    TFTMetaUnit *carry = Carries(comp).firstObject;
+    if (carry) [out addObject:[NSString stringWithFormat:TFTL(@"🎒 Dồn đồ cho %@: %@", @"🎒 Items to %@: %@"), carry.name, ItemNames(carry)]];
+    if (!(board.count || bench.count || shop.count))
+        [out insertObject:TFTL(@"ℹ️ Nhập shop / trên sàn / hàng chờ ở tab HUD & AI để có gợi ý mua bán.", @"ℹ️ Fill in shop / board / bench in the HUD & AI tab for buy/sell tips.") atIndex:0];
+    return out;
 }
 
 #pragma mark - HUD model + view
@@ -137,7 +344,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     [[UIColor colorWithRed:0.05 green:0.07 blue:0.11 alpha:1] setFill];
     [[UIBezierPath bezierPathWithRect:bounds] fill];
     CGFloat p = MAX(8, w * 0.03);
-    CGFloat fs = MAX(11, MIN(h / 10.5, w / 24));
+    CGFloat fs = MAX(11, MIN(h / 14.0, w / 24));
     UIFont *bold = [UIFont systemFontOfSize:fs weight:UIFontWeightBold];
     UIFont *med = [UIFont systemFontOfSize:fs * 0.92 weight:UIFontWeightSemibold];
     UIFont *small = [UIFont systemFontOfSize:fs * 0.78 weight:UIFontWeightRegular];
@@ -160,63 +367,22 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
         y += lineH + 4;
     }
 
-    NSArray<TFTMetaUnit *> *units = m.units ?: @[];
-    NSUInteger n = MIN(units.count, 11);
     CGFloat footerH = m.footer.length ? ceil(fs * 1.05) : 0;
-    CGFloat decisionH = m.decision.length ? lineH * (pip ? 1 : 2) : 0;
-    CGFloat avail = h - y - footerH - decisionH - p * 0.6;
-    if (n > 0 && avail > 24) {
-        CGFloat gap = MAX(3, w * 0.008);
-        CGFloat side = floor((w - 2 * p - gap * (n - 1)) / n);
-        CGFloat itemSide = floor(side / 3.2);
-        CGFloat nameH = side >= 34 ? ceil(fs * 0.72) : 0;
-        side = MIN(side, avail - itemSide - nameH - 2);
-        itemSide = floor(side / 3.2);
-        CGFloat rowW = n * side + (n - 1) * gap;
-        CGFloat x = (w - rowW) / 2;
-        UIFont *nameFont = [UIFont systemFontOfSize:MAX(8, fs * 0.6) weight:UIFontWeightMedium];
-        for (NSUInteger i = 0; i < n; i++) {
-            TFTMetaUnit *u = units[i];
-            CGRect r = CGRectMake(x, y, side, side);
-            UIBezierPath *clip = [UIBezierPath bezierPathWithRoundedRect:r cornerRadius:side * 0.14];
-            CGContextRef ctx = UIGraphicsGetCurrentContext();
-            CGContextSaveGState(ctx);
-            [clip addClip];
-            UIImage *img = [TFTImageLoader cachedImageForURL:u.imageURL];
-            if (img) {
-                CGFloat s = MAX(side / img.size.width, side / img.size.height);
-                CGSize sz = CGSizeMake(img.size.width * s, img.size.height * s);
-                [img drawInRect:CGRectMake(r.origin.x + (side - sz.width) / 2, r.origin.y + (side - sz.height) / 2, sz.width, sz.height)];
-            } else {
-                [[UIColor colorWithWhite:0.2 alpha:1] setFill];
-                UIRectFill(r);
-                DrawText([u.name substringToIndex:MIN((NSUInteger)3, u.name.length)], CGRectInset(r, 2, side * 0.3), small, UIColor.whiteColor, NSTextAlignmentCenter, 1);
-            }
-            CGContextRestoreGState(ctx);
-            clip.lineWidth = MAX(2, side * 0.06);
-            [TFTCostColor(u.cost) setStroke];
-            [clip stroke];
-            if (u.star >= 2) {
-                NSString *stars = u.star >= 3 ? @"★★★" : @"★★";
-                DrawText(stars, CGRectMake(r.origin.x, r.origin.y + 1, side, side * 0.3), [UIFont systemFontOfSize:MAX(8, side * 0.2) weight:UIFontWeightHeavy],
-                         [UIColor colorWithRed:1 green:0.84 blue:0.3 alpha:1], NSTextAlignmentCenter, 1);
-            }
-            NSUInteger ni = MIN(u.items.count, 3);
-            CGFloat ix = r.origin.x + (side - ni * itemSide) / 2;
-            for (NSUInteger k = 0; k < ni; k++) {
-                UIImage *ii = [TFTImageLoader cachedImageForURL:u.items[k].imageURL];
-                CGRect ir = CGRectMake(ix + k * itemSide, CGRectGetMaxY(r) + 1, itemSide - 1, itemSide - 1);
-                if (ii) [ii drawInRect:ir];
-                else { [[UIColor colorWithWhite:0.3 alpha:1] setFill]; UIRectFill(ir); }
-            }
-            if (nameH > 0) DrawText(u.name, CGRectMake(r.origin.x - gap / 2, CGRectGetMaxY(r) + itemSide + 1, side + gap, nameH),
-                                    nameFont, UIColor.whiteColor, NSTextAlignmentCenter, 1);
-            x += side + gap;
-        }
-        y += side + itemSide + nameH + 6;
+    NSInteger textLines = (m.metaLine.length ? 1 : 0) + (m.decision.length ? 1 : 0);
+    CGFloat decisionH = m.decision.length ? lineH : 0;
+    CGFloat metaH = m.metaLine.length ? lineH : 0;
+    (void)textLines;
+    CGFloat avail = h - y - footerH - decisionH - metaH - p * 0.6;
+    if (avail > 30) {
+        TFTDrawHexBoard(m.units ?: @[], CGRectMake(p, y, w - 2 * p, avail));
+        y += avail + 2;
+    }
+    if (m.metaLine.length) {
+        DrawText(m.metaLine, CGRectMake(p, y, w - 2 * p, lineH), med, [UIColor colorWithRed:0.98 green:0.86 blue:0.5 alpha:1], NSTextAlignmentLeft, 1);
+        y += lineH;
     }
     if (m.decision.length) {
-        DrawText(m.decision, CGRectMake(p, y, w - 2 * p, decisionH), med, cyan, NSTextAlignmentLeft, pip ? 1 : 2);
+        DrawText(m.decision, CGRectMake(p, y, w - 2 * p, decisionH), med, cyan, NSTextAlignmentLeft, 1);
         y += decisionH;
     }
     if (m.footer.length) DrawText(m.footer, CGRectMake(p, h - footerH - p * 0.5, w - 2 * p, footerH), small, dim, NSTextAlignmentLeft, 1);
@@ -250,7 +416,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
         _canvas.userInteractionEnabled = NO;
         [self addSubview:_canvas];
         _model = [TFTHUDModel new];
-        [[self.heightAnchor constraintEqualToAnchor:self.widthAnchor multiplier:0.52] setActive:YES];
+        [[self.heightAnchor constraintEqualToAnchor:self.widthAnchor multiplier:0.84] setActive:YES];
         [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(imageLoaded) name:TFTImageLoaderDidLoadNotification object:nil];
     }
     return self;
@@ -299,6 +465,8 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     UISegmentedControl *_levelSeg;
     UILabel *_levelInfo;
     TFTUnitsGridView *_grid;
+    TFTHexBoardView *_hex;
+    UILabel *_adviceLabel;
     UILabel *_tips;
     UIButton *_aiButton;
     UILabel *_aiText;
@@ -384,13 +552,22 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     [_stack addArrangedSubview:_levelSeg];
     _levelInfo = [self label:MAX(14, _fs - 3) weight:UIFontWeightSemibold color:UIColor.systemTealColor];
     [_stack addArrangedSubview:_levelInfo];
+    _hex = [TFTHexBoardView new];
+    [_stack addArrangedSubview:_hex];
+    UILabel *hexHint = [self label:12 weight:UIFontWeightRegular color:UIColor.tertiaryLabelColor];
+    hexHint.text = TFTL(@"Hàng trên cùng = hàng đầu (gần địch). Viền màu = giá tướng.", @"Top row = front row (closest to enemy). Border colour = unit cost.");
+    [_stack addArrangedSubview:hexHint];
     _grid = [TFTUnitsGridView new];
     _grid.fontSize = MAX(11, _fs - 7);
+    _grid.maxSide = 52;
     [_stack addArrangedSubview:_grid];
 
     [_stack addArrangedSubview:[self section:TFTL(@"Cách đánh ở cấp này", @"How to play this level")]];
     _tips = [self label:MAX(14, _fs - 3) weight:UIFontWeightRegular color:UIColor.labelColor];
     [_stack addArrangedSubview:_tips];
+    [_stack addArrangedSubview:[self section:TFTL(@"Gợi ý theo meta (từ ván của bạn)", @"Meta tips (from your game)")]];
+    _adviceLabel = [self label:MAX(14, _fs - 3) weight:UIFontWeightSemibold color:[UIColor colorWithRed:0.98 green:0.80 blue:0.40 alpha:1]];
+    [_stack addArrangedSubview:_adviceLabel];
 
     UIButtonConfiguration *ac = [UIButtonConfiguration filledButtonConfiguration];
     ac.cornerStyle = UIButtonConfigurationCornerStyleLarge;
@@ -448,6 +625,8 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     for (TFTMetaUnit *u in board) if (![prevNames containsObject:u.name]) [added addObject:u.name];
     _grid.highlightNames = _level > 5 ? added : nil;
     _grid.units = board;
+    _hex.units = board;
+    _adviceLabel.text = [TFTMetaAdvice(_comp, _guide, _level, TFTGlobalInputText ?: @"") componentsJoinedByString:@"\n"];
 
     NSMutableArray *info = [NSMutableArray array];
     NSString *when = _guide.timing[@(_level)];
@@ -573,10 +752,18 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
 
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:CGRectMake(0, 0, 64, 64)])) {
-        self.backgroundColor = [UIColor colorWithRed:0.12 green:0.42 blue:0.95 alpha:0.92];
+        self.backgroundColor = UIColor.clearColor;
         self.layer.cornerRadius = 32;
+        CAGradientLayer *grad = [CAGradientLayer layer];
+        grad.frame = CGRectMake(0, 0, 64, 64);
+        grad.cornerRadius = 32;
+        grad.colors = @[(id)[UIColor colorWithRed:0.45 green:0.24 blue:0.95 alpha:0.96].CGColor,
+                        (id)[UIColor colorWithRed:0.05 green:0.62 blue:0.85 alpha:0.96].CGColor];
+        grad.startPoint = CGPointMake(0, 0);
+        grad.endPoint = CGPointMake(1, 1);
+        [self.layer addSublayer:grad];
         self.layer.borderWidth = 2;
-        self.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.85].CGColor;
+        self.layer.borderColor = [UIColor colorWithRed:1 green:0.82 blue:0.4 alpha:0.95].CGColor;
         self.layer.shadowColor = UIColor.blackColor.CGColor;
         self.layer.shadowOpacity = 0.35;
         self.layer.shadowRadius = 6;

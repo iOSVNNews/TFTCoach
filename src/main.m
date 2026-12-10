@@ -942,6 +942,10 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         if (injected[0]) promptToSend = U(injected);
         NSString *boardLine = [self levelBoardLine];
         if (boardLine.length) promptToSend = [promptToSend stringByAppendingFormat:@"\n%@", boardLine];
+        NSArray *adv = TFTMetaAdvice(_selectedComp, _guide, [self effectiveLevel], question);
+        NSMutableArray *advKeep = [NSMutableArray array];
+        for (NSString *a in adv) if (![a hasPrefix:@"ℹ️"]) [advKeep addObject:a];
+        if (advKeep.count) promptToSend = [promptToSend stringByAppendingFormat:@"\nGợi ý theo meta đã chọn: %@. Chỉ mua và ra sân tướng thuộc đội meta.", [advKeep componentsJoinedByString:@"; "]];
     }
     int maxTok = ModeMaxTokens(_mode);
     BOOL knowledge = (_mode == TFTModeKnowledge);
@@ -1028,6 +1032,11 @@ static bool OnPiece(const char *utf8, void *user) {
     _lastThink = t;
     _lastDecision = compactDecision;
     [self refreshHUDFromState];
+    NSArray *metaAdv = TFTMetaAdvice(_selectedComp, _guide, [self effectiveLevel], _input.text ?: @"");
+    if (_selectedComp && metaAdv.count && !knowledge) {
+        a = [NSString stringWithFormat:@"%@\n\n%@ %@:\n%@", a ?: @"", TFTL(@"📌 Theo meta đã chọn", @"📌 Following meta"), _selectedComp.name,
+             [metaAdv componentsJoinedByString:@"\n"]];
+    }
     _answer.text = a.length ? a : TFTL(@"(Model không trả lời — thử lại hoặc rút gọn nội dung.)", @"(No answer — try again or shorten the input.)");
     BOOL stopped = atomic_load(&_stop);
     _speedLabel.text = [NSString stringWithFormat:TFTL(@"%@%d token · %.1f token/giây · %@", @"%@%d tokens · %.1f tokens/s · %@"), stopped ? TFTL(@"Đã dừng · ", @"Stopped · ") : @"", n, tps, _usingGPU ? @"GPU" : @"CPU"];
@@ -1128,6 +1137,7 @@ static bool OnPiece(const char *utf8, void *user) {
     TFTGlobalCurrentLevel = [self effectiveLevel];
     TFTGlobalStateText = _parsed.valid ? [NSString stringWithFormat:@"vòng %d-%d, cấp %d, %d vàng, %d máu",
                                           _parsed.stage_major, _parsed.stage_minor, _parsed.level, _parsed.gold, _parsed.hp] : nil;
+    TFTGlobalInputText = _input.text ?: @"";
     _hudPreview.model = [self buildHUDModel];
     [_pip refreshFrame];
     [self maybeDispatchRealTimeAlert];
@@ -1207,6 +1217,11 @@ static bool OnPiece(const char *utf8, void *user) {
         default: m.alertColor = [UIColor colorWithRed:0.38 green:0.88 blue:0.56 alpha:1]; break;
     }
     if (_lastDecision.length) m.decision = [@"AI: " stringByAppendingString:_lastDecision];
+    NSArray *adv = TFTMetaAdvice(_selectedComp, _guide, L, _input.text ?: @"");
+    NSMutableArray *shortAdv = [NSMutableArray array];
+    for (NSString *a in adv) if (![a hasPrefix:@"ℹ️"] && ![a hasPrefix:@"🎒"]) [shortAdv addObject:a];
+    if (!shortAdv.count && adv.count) [shortAdv addObject:adv.lastObject];
+    m.metaLine = [shortAdv componentsJoinedByString:@" · "];
     NSMutableArray *f = [NSMutableArray array];
     if (_predictor.rank_name[0]) [f addObject:[NSString stringWithFormat:@"%@ %d LP", U(_predictor.rank_name), _predictor.lp]];
     if (_parsed.valid) {

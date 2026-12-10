@@ -32,7 +32,7 @@ static void *kPossibleCtx = &kPossibleCtx;
     if ((self = [super init])) {
         _hostView = hostView;
         _hudView = hudView;
-        _renderSize = CGSizeMake(960, 500);
+        _renderSize = CGSizeMake(880, 740);
 
         // Layer phải "nhìn thấy được" với hệ thống: đặt nó trong thẻ HUD, phía sau một lớp phủ cùng màu.
         _layerHost = [[UIView alloc] initWithFrame:hudView.bounds];
@@ -226,7 +226,7 @@ static void *kPossibleCtx = &kPossibleCtx;
     (void)c;
     if (size.width >= 160 && size.height >= 90) {
         // Giữ ảnh nét: vẽ gấp đôi kích thước cửa sổ PiP.
-        _renderSize = CGSizeMake(MIN(1280, MAX(640, size.width * 2)), MIN(720, MAX(330, size.height * 2)));
+        _renderSize = CGSizeMake(MIN(1100, MAX(600, size.width * 2)), MIN(925, MAX(500, size.height * 2)));
         [self refreshFrame];
     }
 }

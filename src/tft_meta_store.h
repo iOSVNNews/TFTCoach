@@ -22,6 +22,8 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 @property (nonatomic, copy) NSString *imageURL;
 @property (nonatomic) NSInteger cost;
 @property (nonatomic) NSInteger star;          // 0 = không rõ
+@property (nonatomic) NSInteger pos;           // ô trên bàn 0…27 (0-6 hàng đầu, 21-27 hàng cuối), -1 = chưa có
+@property (nonatomic, copy) NSString *role;    // "tank" / "fighter" / "assassin" / "carry" / ""
 @property (nonatomic, copy) NSArray<TFTMetaItem *> *items;
 - (NSDictionary *)dictionary;
 + (instancetype)unitFromDictionary:(NSDictionary *)d;

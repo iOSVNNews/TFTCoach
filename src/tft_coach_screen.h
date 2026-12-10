@@ -11,6 +11,7 @@ extern NSString *const TFTLevelChangedNotification;  // userInfo @"level": NSNum
 extern void (^_Nullable TFTGlobalAskAI)(NSString *prompt, void (^update)(NSString *text, BOOL done));
 extern NSInteger TFTGlobalCurrentLevel;     // cấp đang dùng cho HUD
 extern NSString *_Nullable TFTGlobalStateText;  // trạng thái ván ngắn (vòng, vàng, máu) cho AI
+extern NSString *_Nullable TFTGlobalInputText;  // toàn bộ khung nhập (shop, trên sàn, hàng chờ)
 
 // Nội dung HUD.
 @interface TFTHUDModel : NSObject
@@ -21,6 +22,7 @@ extern NSString *_Nullable TFTGlobalStateText;  // trạng thái ván ngắn (v�
 @property (nonatomic, strong) UIColor *alertColor;
 @property (nonatomic, copy) NSArray<TFTMetaUnit *> *units;
 @property (nonatomic, copy) NSString *decision;
+@property (nonatomic, copy) NSString *metaLine;
 @property (nonatomic, copy) NSString *footer;
 @end
 
@@ -35,6 +37,17 @@ extern NSString *_Nullable TFTGlobalStateText;  // trạng thái ván ngắn (v�
 @interface TFTCompDetailViewController : UIViewController
 - (instancetype)initWithComp:(TFTMetaComp *)comp fontSize:(CGFloat)fontSize level:(NSInteger)level;
 @end
+
+// Bàn cờ lục giác 4×7: vẽ tướng đúng ô (u.pos), ảnh, sao, trang bị.
+void TFTDrawHexBoard(NSArray<TFTMetaUnit *> *units, CGRect rect);
+CGSize TFTHexBoardSizeForWidth(CGFloat width);
+
+@interface TFTHexBoardView : UIView
+@property (nonatomic, copy) NSArray<TFTMetaUnit *> *units;
+@end
+
+// Gợi ý theo meta từ khung nhập (shop, trên sàn, hàng chờ): mua / bán / lên sân / đồ.
+NSArray<NSString *> *TFTMetaAdvice(TFTMetaComp *_Nullable comp, TFTCompGuide *_Nullable guide, NSInteger level, NSString *stateText);
 
 // Gợi ý cách đánh theo cấp (luật cố định, không cần AI).
 NSString *TFTLevelTips(TFTMetaComp *comp, TFTCompGuide *guide, NSInteger level);

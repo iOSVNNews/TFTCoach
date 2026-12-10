@@ -46,15 +46,19 @@ static NSString *PrettyKey(NSString *k) {
 @end
 
 @implementation TFTMetaUnit
+- (instancetype)init { if ((self = [super init])) { _pos = -1; _role = @""; } return self; }
 - (NSDictionary *)dictionary {
     NSMutableArray *items = [NSMutableArray array];
     for (TFTMetaItem *it in _items) [items addObject:[it dictionary]];
-    return @{@"k": _key ?: @"", @"n": _name ?: @"", @"i": _imageURL ?: @"", @"c": @(_cost), @"s": @(_star), @"it": items};
+    return @{@"k": _key ?: @"", @"n": _name ?: @"", @"i": _imageURL ?: @"", @"c": @(_cost), @"s": @(_star), @"it": items,
+             @"p": @(_pos), @"r": _role ?: @""};
 }
 + (instancetype)unitFromDictionary:(NSDictionary *)d {
     TFTMetaUnit *u = [TFTMetaUnit new];
     u.key = Str(d[@"k"]); u.name = Str(d[@"n"]); u.imageURL = Str(d[@"i"]);
     u.cost = [d[@"c"] integerValue]; u.star = [d[@"s"] integerValue];
+    u.pos = d[@"p"] ? [d[@"p"] integerValue] : -1;
+    u.role = Str(d[@"r"]);
     NSMutableArray *items = [NSMutableArray array];
     for (id x in Arr(d[@"it"])) [items addObject:[TFTMetaItem itemFromDictionary:Dict(x)]];
     u.items = items;
@@ -328,7 +332,7 @@ static NSString *PrettyKey(NSString *k) {
     _lolchessPatch = Str(root[@"lp"]);
     _metatftPatch = Str(root[@"mp"]);
     if (Str(root[@"ms"]).length) _metatftSet = Str(root[@"ms"]);
-    for (id g in Arr(root[@"guides"])) {
+    for (id g in Arr(root[@"guides2"])) {
         TFTCompGuide *guide = [TFTCompGuide guideFromDictionary:Dict(g)];
         if (guide) _guides[guide.compId] = guide;
     }
@@ -345,7 +349,7 @@ static NSString *PrettyKey(NSString *k) {
     for (TFTCompGuide *g in _guides.allValues) [guides addObject:[g dictionary]];
     NSDictionary *root = @{@"updated": @(_lastUpdated.timeIntervalSince1970), @"lp": _lolchessPatch ?: @"",
                            @"mp": _metatftPatch ?: @"", @"ms": _metatftSet ?: @"", @"lolchess": l, @"metatft": m,
-                           @"guides": guides};
+                           @"guides2": guides};
     NSData *data = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
     [data writeToURL:[self cacheURL] atomically:YES];
 }
@@ -490,6 +494,7 @@ static NSString *PrettyKey(NSString *k) {
                 u.imageURL = Str(ref[@"imageUrl"]);
                 u.cost = [[Arr(ref[@"cost"]) firstObject] integerValue];
                 u.star = [slot[@"star"] integerValue];
+                u.pos = slot[@"index"] ? [slot[@"index"] integerValue] : -1;
                 NSMutableArray *its = [NSMutableArray array];
                 for (id ik in Arr(slot[@"items"])) {
                     NSDictionary *ir = Dict(items[Str(ik)]);
@@ -700,8 +705,97 @@ static NSString *NormName(NSString *n) {
 - (TFTMetaUnit *)copyUnit:(TFTMetaUnit *)u keepItems:(BOOL)items {
     TFTMetaUnit *c = [TFTMetaUnit new];
     c.key = u.key; c.name = u.name; c.imageURL = u.imageURL; c.cost = u.cost; c.star = u.star;
+    c.pos = u.pos; c.role = u.role;
     c.items = items ? u.items : @[];
     return c;
+}
+
+
+#pragma mark Board positions
+
+static BOOL HasTankItem(TFTMetaUnit *u) {
+    for (TFTMetaItem *i in u.items) {
+        NSString *k = i.key.lowercaseString;
+        for (NSString *t in @[@"warmog", @"gargoyle", @"ironwill", @"redemption", @"crownguard", @"bramble", @"sunfire",
+                              @"evenshroud", @"spiritvisage", @"dragonsclaw", @"steadfast", @"fimbulwinter", @"adaptivehelm"]) {
+            if ([k containsString:t]) return YES;
+        }
+    }
+    return NO;
+}
+
+// Vai trò từ bảng tra MetaTFT (Role.Tank / Fighter / Assassin / Caster / Marksman).
+- (NSString *)roleForUnit:(TFTMetaUnit *)u {
+    if (u.role.length) return u.role;
+    NSString *want = NormName(u.name);
+    for (id x in Arr(_lookup[@"units"])) {
+        NSDictionary *d = Dict(x);
+        BOOL match = [Str(d[@"apiName"]) isEqualToString:u.key] || [NormName(Str(d[@"name"])) isEqualToString:want];
+        if (!match) continue;
+        NSString *tags = [[Arr(d[@"roleTags"]) componentsJoinedByString:@" "] stringByAppendingString:Str(d[@"role"])].lowercaseString;
+        if ([tags containsString:@"tank"]) return @"tank";
+        if ([tags containsString:@"assassin"]) return @"assassin";
+        if ([tags containsString:@"fighter"]) return @"fighter";
+        if ([tags containsString:@"caster"] || [tags containsString:@"marksman"] || [tags containsString:@"specialist"]) return @"carry";
+        break;
+    }
+    if (HasTankItem(u)) return @"tank";
+    return @"";
+}
+
+- (NSDictionary<NSString *, NSNumber *> *)positionHintsFor:(TFTMetaComp *)comp {
+    NSMutableDictionary *h = [NSMutableDictionary dictionary];
+    TFTMetaComp *src = comp;
+    BOOL has = NO;
+    for (TFTMetaUnit *u in comp.units) if (u.pos >= 0) has = YES;
+    if (!has) {
+        // đội MetaTFT: mượn cách xếp của đội lolchess giống nhất
+        NSMutableSet *mine = [NSMutableSet set];
+        for (TFTMetaUnit *u in comp.units) [mine addObject:NormName(u.name)];
+        double best = 0; src = nil;
+        for (TFTMetaComp *c in _lolchess) {
+            NSMutableSet *o = [NSMutableSet set];
+            for (TFTMetaUnit *u in c.units) [o addObject:NormName(u.name)];
+            NSMutableSet *i = [mine mutableCopy]; [i intersectSet:o];
+            NSMutableSet *un = [mine mutableCopy]; [un unionSet:o];
+            double j = un.count ? (double)i.count / un.count : 0;
+            if (j > best) { best = j; src = c; }
+        }
+        if (best < 0.3) src = nil;
+    }
+    for (TFTMetaUnit *u in src.units) if (u.pos >= 0 && u.pos < 28) h[NormName(u.name)] = @(u.pos);
+    return h;
+}
+
+// Xếp tướng vào ô: theo gợi ý lolchess trước, còn lại tank/đấu sĩ hàng đầu, sát thủ hàng 2, carry góc hàng cuối.
+- (void)assignPositions:(NSArray<TFTMetaUnit *> *)board hints:(NSDictionary<NSString *, NSNumber *> *)hints {
+    NSMutableSet *used = [NSMutableSet set];
+    NSMutableArray *rest = [NSMutableArray array];
+    for (TFTMetaUnit *u in board) {
+        u.role = [self roleForUnit:u];
+        NSNumber *h = hints[NormName(u.name)];
+        if (h && ![used containsObject:h]) { u.pos = h.integerValue; [used addObject:h]; }
+        else [rest addObject:u];
+    }
+    NSArray *front = @[@3, @2, @4, @1, @5, @0, @6, @10, @9, @11, @8, @12, @7, @13];
+    NSArray *second = @[@10, @9, @11, @8, @12, @7, @13, @3, @2, @4];
+    NSArray *back = @[@27, @21, @26, @22, @25, @23, @24, @20, @14, @19, @15];
+    NSArray *mid = @[@24, @23, @25, @17, @16, @18, @15, @19];
+    for (TFTMetaUnit *u in rest) {
+        NSArray *order;
+        if ([u.role isEqualToString:@"tank"] || [u.role isEqualToString:@"fighter"]) order = front;
+        else if ([u.role isEqualToString:@"assassin"]) order = second;
+        else if (u.items.count >= 2 || [u.role isEqualToString:@"carry"]) order = back;
+        else order = mid;
+        u.pos = -1;
+        for (NSNumber *c in order) if (![used containsObject:c]) { u.pos = c.integerValue; [used addObject:c]; break; }
+        if (u.pos < 0) for (NSInteger c = 0; c < 28; c++) if (![used containsObject:@(c)]) { u.pos = c; [used addObject:@(c)]; break; }
+    }
+}
+
+- (void)positionBoards:(NSDictionary<NSNumber *, NSArray<TFTMetaUnit *> *> *)boards comp:(TFTMetaComp *)comp {
+    NSDictionary *hints = [self positionHintsFor:comp];
+    for (NSNumber *k in boards) [self assignPositions:boards[k] hints:hints];
 }
 
 // Ước lượng đội từng cấp từ đội cuối: cấp thấp dùng tướng rẻ, ưu tiên tướng có đồ.
@@ -738,6 +832,7 @@ static NSString *NormName(NSString *n) {
         }];
         boards[@(L)] = board;
     }
+    [self positionBoards:boards comp:comp];
     g.boards = boards;
     g.timing = @{@4: @"2-1", @5: @"2-5", @6: @"3-2", @7: @"3-5", @8: @"4-2", @9: @"5-1", @10: @"5-5"};
     int target = 8; NSString *label = @"";
@@ -938,6 +1033,7 @@ static NSString *NormName(NSString *n) {
         [augs addObject:it];
     }
 
+    [self positionBoards:boards comp:comp];
     TFTCompGuide *g = [TFTCompGuide new];
     g.compId = comp.compId;
     g.boards = boards;
