@@ -10,6 +10,9 @@
 
 namespace {
 
+bool g_en = false;
+#define TR(vi, en) (g_en ? (en) : (vi))
+
 const tft_comp_preset kPresets[] = {
     {
         "auto",
@@ -137,6 +140,8 @@ int expected_tempo_level(int stage_major, int stage_minor) {
 
 } // namespace
 
+extern "C" void tft_set_language_en(bool english) { g_en = english; }
+
 extern "C" int tft_comp_count(void) {
     return (int)(sizeof(kPresets) / sizeof(kPresets[0]));
 }
@@ -204,10 +209,10 @@ extern "C" tft_econ_advice tft_advise_economy(const tft_comp_preset *comp,
 
     if (!st || !st->valid) {
         adv.action = TFT_ECON_SAVE;
-        std::snprintf(adv.alert_line, sizeof(adv.alert_line), "Đội mẫu: %s (%s) · Chờ số liệu ván",
+        std::snprintf(adv.alert_line, sizeof(adv.alert_line), TR("Đội mẫu: %s (%s) · Chờ số liệu ván", "Comp: %s (%s) · Waiting for game data"),
                       adv.comp_name, comp->style_label);
         std::snprintf(adv.detail_reason, sizeof(adv.detail_reason),
-                      "Nhập/cập nhật vòng, cấp, vàng, máu để nhận cảnh báo giữ vàng hoặc roll real-time.");
+                      TR("Nhập/cập nhật vòng, cấp, vàng, máu để nhận cảnh báo giữ vàng hoặc roll real-time.", "Enter round, level, gold and HP to get real-time save / roll alerts."));
         return adv;
     }
 
@@ -225,11 +230,11 @@ extern "C" tft_econ_advice tft_advise_economy(const tft_comp_preset *comp,
         adv.gold_floor = 0;
         adv.roll_budget = gold;
         std::snprintf(adv.alert_line, sizeof(adv.alert_line),
-                      "⚠️ ROLL KHẨN CẤP (%dv · HP %d) · Đẩy vàng giữ máu [%s]",
+                      TR("⚠️ ROLL KHẨN CẤP (%dv · HP %d) · Đẩy vàng giữ máu [%s]", "⚠️ EMERGENCY ROLL (%dg · HP %d) · Spend gold to save HP [%s]"),
                       gold, st->hp, adv.comp_name);
         std::snprintf(adv.detail_reason, sizeof(adv.detail_reason),
-                      "Máu thấp (%d HP so với mốc top4 %d). Không nên tích 50v nữa — roll tìm nâng cấp %s ngay.",
-                      st->hp, st->top4_hp, comp->carry[0] ? comp->carry : "khung đội hình");
+                      TR("Máu thấp (%d HP so với mốc top4 %d). Không nên tích 50v nữa — roll tìm nâng cấp %s ngay.", "Low HP (%d vs top-4 mark %d). Stop saving to 50g — roll for upgrades to %s now."),
+                      st->hp, st->top4_hp, comp->carry[0] ? comp->carry : TR("khung đội hình", "your board"));
         return adv;
     }
 
@@ -245,10 +250,10 @@ extern "C" tft_econ_advice tft_advise_economy(const tft_comp_preset *comp,
                 adv.gold_floor = 30;
                 adv.roll_budget = 0;
                 std::snprintf(adv.alert_line, sizeof(adv.alert_line),
-                              "⬆️ LÊN CẤP L%d→L%d (%dv) · Hướng mốc Slow Roll %s",
+                              TR("⬆️ LÊN CẤP L%d→L%d (%dv) · Hướng mốc Slow Roll %s", "⬆️ LEVEL UP L%d→L%d (%dg) · Heading to slow-roll level for %s"),
                               st->level, st->level + 1, gold, adv.comp_name);
                 std::snprintf(adv.detail_reason, sizeof(adv.detail_reason),
-                              "Đội %s cần L%d để tỉ lệ ra tướng chuẩn đẹp. Mua XP giữ trên 30-50v.",
+                              TR("Đội %s cần L%d để tỉ lệ ra tướng chuẩn đẹp. Mua XP giữ trên 30-50v.", "%s wants L%d for the best shop odds. Buy XP but stay above 30-50g."),
                               adv.comp_name, comp->target_level);
                 return adv;
             }
@@ -256,10 +261,10 @@ extern "C" tft_econ_advice tft_advise_economy(const tft_comp_preset *comp,
             adv.gold_floor = 50;
             adv.roll_budget = 0;
             std::snprintf(adv.alert_line, sizeof(adv.alert_line),
-                          "💰 GIỮ VÀNG (%dv · lãi +%d) · Tích 50v cho %s",
+                          TR("💰 GIỮ VÀNG (%dv · lãi +%d) · Tích 50v cho %s", "💰 SAVE GOLD (%dg · +%d interest) · Build to 50g for %s"),
                           gold, adv.interest, adv.comp_name);
             std::snprintf(adv.detail_reason, sizeof(adv.detail_reason),
-                          "Chưa tới L%d và vàng %d < 50. Không roll, giữ tiền lấy lãi tối đa (+5/vòng).",
+                          TR("Chưa tới L%d và vàng %d < 50. Không roll, giữ tiền lấy lãi tối đa (+5/vòng).", "Not L%d yet and gold %d < 50. Don't roll, keep max interest (+5/round)."),
                           comp->target_level, gold);
             return adv;
         }
@@ -271,10 +276,10 @@ extern "C" tft_econ_advice tft_advise_economy(const tft_comp_preset *comp,
             adv.gold_floor = 50;
             adv.roll_budget = gold - 50;
             std::snprintf(adv.alert_line, sizeof(adv.alert_line),
-                          "🔥 SLOW ROLL (Dư %dv trên mốc 50v) · L%d tìm %s",
+                          TR("🔥 SLOW ROLL (Dư %dv trên mốc 50v) · L%d tìm %s", "🔥 SLOW ROLL (%dg above 50) · L%d looking for %s"),
                           adv.roll_budget, st->level, comp->carry[0] ? comp->carry : adv.comp_name);
             std::snprintf(adv.detail_reason, sizeof(adv.detail_reason),
-                          "Đã đạt L%d. Chỉ dùng %dv dư để roll, luôn giữ sàn 50v lấy lãi +5.",
+                          TR("Đã đạt L%d. Chỉ dùng %dv dư để roll, luôn giữ sàn 50v lấy lãi +5.", "At L%d. Only roll the %dg above 50, keep 50g for +5 interest."),
                           st->level, adv.roll_budget);
             return adv;
         }
@@ -283,10 +288,10 @@ extern "C" tft_econ_advice tft_advise_economy(const tft_comp_preset *comp,
         adv.gold_floor = 50;
         adv.roll_budget = 0;
         std::snprintf(adv.alert_line, sizeof(adv.alert_line),
-                      "💰 GIỮ VÀNG (%dv · lãi +%d) · Chờ vượt 50v mới Slow Roll",
+                      TR("💰 GIỮ VÀNG (%dv · lãi +%d) · Chờ vượt 50v mới Slow Roll", "💰 SAVE GOLD (%dg · +%d interest) · Slow roll only above 50g"),
                       gold, adv.interest);
         std::snprintf(adv.detail_reason, sizeof(adv.detail_reason),
-                      "Đang ở L%d nhưng vàng (%dv) chưa vượt 50v. Giữ vàng qua vòng này để giữ lãi.",
+                      TR("Đang ở L%d nhưng vàng (%dv) chưa vượt 50v. Giữ vàng qua vòng này để giữ lãi.", "At L%d but gold (%dg) is not above 50. Hold gold this round to keep interest."),
                       st->level, gold);
         return adv;
     }
@@ -304,10 +309,10 @@ extern "C" tft_econ_advice tft_advise_economy(const tft_comp_preset *comp,
             adv.gold_floor = floor_keep;
             adv.roll_budget = 0;
             std::snprintf(adv.alert_line, sizeof(adv.alert_line),
-                          "⬆️ LÊN CẤP L%d→L%d (%dv · sàn %dv) · Đuổi nhịp [%s]",
+                          TR("⬆️ LÊN CẤP L%d→L%d (%dv · sàn %dv) · Đuổi nhịp [%s]", "⬆️ LEVEL UP L%d→L%d (%dg · floor %dg) · Catch up tempo [%s]"),
                           st->level, st->level + 1, gold, floor_keep, adv.comp_name);
             std::snprintf(adv.detail_reason, sizeof(adv.detail_reason),
-                          "Nhịp lobby top4 L%.1f. Mua XP giữ lại tối thiểu %dv để không gãy kinh tế.",
+                          TR("Nhịp lobby top4 L%.1f. Mua XP giữ lại tối thiểu %dv để không gãy kinh tế.", "Top-4 lobby pace L%.1f. Buy XP but keep at least %dg so economy holds."),
                           st->top4_level, floor_keep);
             return adv;
         }
@@ -320,10 +325,10 @@ extern "C" tft_econ_advice tft_advise_economy(const tft_comp_preset *comp,
         adv.gold_floor = comp->min_gold_floor;
         adv.roll_budget = gold - comp->min_gold_floor;
         std::snprintf(adv.alert_line, sizeof(adv.alert_line),
-                      "🔥 ROLL KHUNG (Dùng %dv · giữ sàn %dv) · Tìm %s",
+                      TR("🔥 ROLL KHUNG (Dùng %dv · giữ sàn %dv) · Tìm %s", "🔥 ROLL DOWN (spend %dg · keep %dg) · Find %s"),
                       adv.roll_budget, adv.gold_floor, comp->carry[0] ? comp->carry : adv.comp_name);
         std::snprintf(adv.detail_reason, sizeof(adv.detail_reason),
-                      "Đúng vòng roll (%d-%d, L%d). Roll %dv để chốt carry/tướng 2★ rồi dừng ở mốc %dv.",
+                      TR("Đúng vòng roll (%d-%d, L%d). Roll %dv để chốt carry/tướng 2★ rồi dừng ở mốc %dv.", "Roll window (%d-%d, L%d). Roll %dg to hit carry/2★ units, stop at %dg."),
                       st->stage_major, st->stage_minor, st->level, adv.roll_budget, adv.gold_floor);
         return adv;
     }
@@ -334,10 +339,10 @@ extern "C" tft_econ_advice tft_advise_economy(const tft_comp_preset *comp,
     if (adv.gold_floor > 50) adv.gold_floor = 50;
     adv.roll_budget = 0;
     std::snprintf(adv.alert_line, sizeof(adv.alert_line),
-                  "💰 GIỮ VÀNG (%dv · lãi +%d) · Tích lên %dv [%s]",
+                  TR("💰 GIỮ VÀNG (%dv · lãi +%d) · Tích lên %dv [%s]", "💰 SAVE GOLD (%dg · +%d interest) · Build to %dg [%s]"),
                   gold, adv.interest, adv.gold_floor, adv.comp_name);
     std::snprintf(adv.detail_reason, sizeof(adv.detail_reason),
-                  "Máu %d ổn (mốc top4 %d). Giữ vàng lấy lãi, đợi mốc %d-%d / L%d mới roll %s.",
+                  TR("Máu %d ổn (mốc top4 %d). Giữ vàng lấy lãi, đợi mốc %d-%d / L%d mới roll %s.", "HP %d is fine (top-4 mark %d). Save for interest, wait for %d-%d / L%d before rolling %s."),
                   st->hp, st->top4_hp, comp->roll_stage_major, comp->roll_stage_minor,
                   comp->target_level, adv.comp_name);
     return adv;

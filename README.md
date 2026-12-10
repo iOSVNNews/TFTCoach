@@ -1,5 +1,7 @@
 # TFT Coach (iOS)
 
+> 🇻🇳 Tiếng Việt bên dưới · 🇬🇧 [English summary](#english)
+
 App iPhone giúp chơi Đấu Trường Chân Lý (TFT): chạy model AI **TFT-Qwen3-0.6B** ngay trên máy (không cần mạng), báo **giữ vàng / lên cấp / roll** theo ván, và gợi ý **đội hình meta tự cập nhật** từ [lolchess.gg](https://lolchess.gg/meta) và [MetaTFT](https://www.metatft.com/comps), có ảnh tướng và trang bị.
 
 > Dự án không chính thức, không liên quan Riot Games. Model gốc: [github.com/34306/LLM_TFT](https://github.com/34306/LLM_TFT) (Apache-2.0).
@@ -18,12 +20,32 @@ File **`TFTCoachTweak.dylib`** trong Release chỉ dành cho máy jailbreak / Tr
 
 ---
 
-## 2. Màn hình chính
+## 2. Các màn hình
+
+App có 2 tab ở dưới cùng và 1 **nút tròn nổi ✨**:
+
+- **Tab “Đội hình”** – giống lolchess.gg thu nhỏ: danh sách đội meta có tier, ảnh tướng, sao, trang bị, số liệu. Chạm một đội để mở **trang chi tiết**.
+- **Tab “HUD & AI”** – thẻ HUD, lời khuyên kinh tế, nút HUD nổi, hỏi model AI.
+- **Nút ✨ nổi** – kéo đi đâu cũng được, tự bám mép. Bấm vào để mở ngay trang chi tiết của **đội đang theo**, đúng cấp hiện tại.
+- Nút **EN / VI** ở góc trên: đổi **tiếng Anh / tiếng Việt** cho cả app và dữ liệu meta.
+
+### Trang chi tiết đội (theo cấp)
+
+- Đội hình cuối kèm ảnh, sao, trang bị.
+- **Tab Lv5 · Lv6 · Lv7 · Lv8 · Lv9 · Lv10**: chạm để xem đội nên ra sân ở từng cấp (tướng mới thêm có dấu **+**), vòng nên lên cấp (vd *Lên Lv8 ở 4-2*) và cấp roll chính 🔥.
+- **Cách đánh ở cấp này**: giữ vàng hay roll, ghép đồ cho ai, ai đứng hàng trước.
+- **Hỏi AI cách đánh LvX**: model trong máy trả lời theo đúng đội và cấp đang xem.
+- **Lõi gợi ý** có icon, tier (S/A/B) và mô tả; **Trang bị chủ lực** có icon từng món.
+- Nút **Theo đội này** để HUD, cảnh báo và AI dùng đội này.
+
+Dữ liệu theo cấp lấy từ MetaTFT (thống kê trận thật). Đội của lolchess được ghép với đội MetaTFT giống nhất; nếu không có, app tự ước lượng từ đội hình cuối.
+
+### Tab HUD & AI
 
 | Phần | Công dụng |
 |---|---|
 | **A− / A+** (góc phải trên) | Thu nhỏ / phóng to chữ toàn app. |
-| **Thẻ HUD** (khung tối) | Rank, LP, dự đoán top 4, nhịp lobby, quyết định của AI. |
+| **Thẻ HUD** (khung tối) | Gọn: tên đội, cấp + vòng lên cấp, lời khuyên vàng/roll, **ảnh tướng của cấp đang xem** kèm trang bị, quyết định AI, rank/vàng/máu. Chạm để mở trang theo cấp. |
 | **Khung kinh tế** (xanh/cam) | Lời khuyên giữ vàng / lên cấp / roll theo đội đang theo. |
 | **HUD nổi** | Bật khung nổi (Hình trong hình) để xem khi đang chơi game. |
 | **Báo: Bật/Tắt** | Rung + thông báo khi đến lúc roll hoặc shop có tướng cần. |
@@ -54,10 +76,13 @@ Bộ tư vấn kinh tế và AI sẽ **dùng đúng đội bạn chọn**: tư�
 
 ## 4. HUD nổi (Hình trong hình)
 
-1. Trong app bấm **HUD nổi**. Một khung nhỏ hiện lên góc màn hình.
+1. Trong tab HUD & AI bấm **HUD nổi**. Một khung nhỏ hiện lên góc màn hình, có ảnh tướng của cấp đang xem.
 2. Vuốt về màn hình chính rồi mở game TFT, khung nổi vẫn ở trên game.
-3. Kéo khung đi chỗ khác, chụm 2 ngón để đổi cỡ, vuốt sát cạnh để giấu tạm.
-4. Bấm **Tắt HUD nổi** trong app để tắt.
+3. Bấm vào khung để hiện nút: **⏪ / ⏩ đổi cấp** (Lv giảm / tăng), **nút phóng to** để mở thẳng trang chi tiết theo cấp.
+4. Kéo khung đi chỗ khác, chụm 2 ngón để đổi cỡ, vuốt sát cạnh để giấu tạm.
+5. Bấm **Tắt HUD nổi** trong app để tắt.
+
+iOS không cho app vẽ nút bấm đè lên game khác, nên khung nổi chỉ dùng được các nút có sẵn của Hình trong hình (tua, phóng to). Muốn xem đầy đủ thì bấm phóng to.
 
 Nếu khung nổi không hiện:
 - Vào **Cài đặt › Cài đặt chung › Hình trong hình**, bật **“Tự động bắt đầu PiP”**.
@@ -94,9 +119,11 @@ Lưu ý: model chỉ biết TFT Set 19 (patch 19.1), đôi khi chọn carry / gh
 |---|---|
 | `src/main.m` | Màn hình chính, nút, chế độ hỏi model. |
 | `src/tft_meta_store.m` | Tải và đọc meta từ lolchess.gg (`__NEXT_DATA__`) và MetaTFT API, lưu bộ nhớ đệm. |
-| `src/tft_comp_views.m` | Thẻ đội hình (ảnh tướng, sao, trang bị) và danh sách chọn đội. |
+| `src/tft_comp_views.m` | Thẻ đội hình (ảnh tướng, sao, trang bị) và danh sách đội. |
+| `src/tft_coach_screen.m` | HUD vẽ ảnh tướng, trang chi tiết theo cấp Lv5–10, lõi gợi ý, nút nổi ✨. |
+| `src/tft_lang.m` | Song ngữ Việt / Anh. |
 | `src/tft_pip_overlay.m` | HUD nổi bằng Picture-in-Picture. |
-| `src/tft_hud_overlay.m` | Thẻ HUD và ảnh vẽ cho khung nổi. |
+| `src/tft_hud_overlay.m` | HUD chữ cho bản tweak dylib. |
 | `src/tft_comp_advisor.cpp` | Tư vấn giữ vàng / lên cấp / roll. |
 | `src/tft_predictor.cpp` | Model dự đoán top 4 / thắng vòng, tự học. |
 | `src/tft_engine.cpp` | Chạy model GGUF bằng llama.cpp (Metal). |
@@ -106,3 +133,22 @@ Lưu ý: model chỉ biết TFT Set 19 (patch 19.1), đôi khi chọn carry / gh
 
 - **Tự động:** mỗi lần push lên nhánh `main`, GitHub Actions build IPA và tạo Release mới (`.github/workflows/build-ipa.yml`).
 - **Bằng tay trên Linux (không cần Mac):** xem [BUILD.md](BUILD.md).
+
+---
+
+<a id="english"></a>
+## English
+
+**TFT Coach** is an iPhone companion for Teamfight Tactics. It runs the **TFT-Qwen3-0.6B** model on-device and shows an **auto-updating meta** from lolchess.gg and MetaTFT.
+
+- **Comps tab** – a mini lolchess.gg: meta comps with tiers, champion portraits, stars, items and stats. Tap a comp for its detail page.
+- **Comp detail** – tabs **Lv5–Lv10** with the board to field at each level (new units marked **+**), when to level (e.g. *Lv8 at 4-2*), main roll level 🔥, how-to-play tips, **Ask AI** for that level, recommended **augments** (icons, tiers) and **core items**. Tap **Follow** to use the comp everywhere.
+- **HUD & AI tab** – a clean HUD with the comp, level, save/roll advice and the current level's champions; economy alerts; on-device AI.
+- **✨ floating button** – drag it anywhere; tap to open the followed comp at your current level.
+- **Floating HUD (Picture in Picture)** – stays on top of TFT. Use the PiP skip buttons to change level, and the expand button to jump to the level coach.
+- **EN / VI** button switches the whole app and meta data between English and Vietnamese.
+- Meta refreshes on launch, when you return to the app and every 3 hours, and is cached for offline use.
+
+Install: download `TFTCoach-Lite.ipa` from [Releases](https://github.com/iOSVNNews/TFTCoach/releases/latest) and sideload it (TrollStore, Sideloadly, ESign…). On first launch tap **Download model (610 MB)**. Requires iOS 15+.
+
+Unofficial project, not affiliated with Riot Games.

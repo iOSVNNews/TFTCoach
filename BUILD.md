@@ -29,13 +29,15 @@ clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_hud_overlay.m -o out/tft_hud_o
 clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_pip_overlay.m -o out/tft_pip_overlay.o
 clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_meta_store.m  -o out/tft_meta_store.o
 clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_comp_views.m  -o out/tft_comp_views.o
+clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_coach_screen.m -o out/tft_coach_screen.o
+clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_lang.m        -o out/tft_lang.o
 clang++ $T $I -std=c++17 -stdlib=libc++ -isystem $IOS_SDK/usr/include/c++/v1 -O2 -c src/tft_engine.cpp       -o out/tft_engine.o
 clang++ $T $I -std=c++17 -stdlib=libc++ -isystem $IOS_SDK/usr/include/c++/v1 -O2 -c src/tft_predictor.cpp    -o out/tft_predictor.o
 clang++ $T $I -std=c++17 -stdlib=libc++ -isystem $IOS_SDK/usr/include/c++/v1 -O2 -c src/tft_hook_bridge.cpp  -o out/tft_hook_bridge.o
 clang++ $T $I -std=c++17 -stdlib=libc++ -isystem $IOS_SDK/usr/include/c++/v1 -O2 -c src/tft_comp_advisor.cpp -o out/tft_comp_advisor.o
 
 clang++ $T -fuse-ld=lld -stdlib=libc++ -dead_strip \
-  out/main.o out/compat.o out/tft_hud_overlay.o out/tft_pip_overlay.o out/tft_meta_store.o out/tft_comp_views.o \
+  out/main.o out/compat.o out/tft_hud_overlay.o out/tft_pip_overlay.o out/tft_meta_store.o out/tft_comp_views.o out/tft_coach_screen.o out/tft_lang.o \
   out/tft_engine.o out/tft_predictor.o out/tft_hook_bridge.o out/tft_comp_advisor.o \
   llama-ios/src/libllama.a llama-ios/ggml/src/libggml.a llama-ios/ggml/src/ggml-metal/libggml-metal.a \
   llama-ios/ggml/src/libggml-cpu.a llama-ios/ggml/src/libggml-base.a \

@@ -72,6 +72,8 @@ jobs:
           xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_tweak_entry.m  -o out/tft_tweak_entry.o
           xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_meta_store.m   -o out/tft_meta_store.o
           xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_comp_views.m   -o out/tft_comp_views.o
+          xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_coach_screen.m -o out/tft_coach_screen.o
+          xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_lang.m         -o out/tft_lang.o
           xcrun --sdk iphoneos clang++ $T $I -std=c++17 -O2 -c src/tft_engine.cpp       -o out/tft_engine.o
           xcrun --sdk iphoneos clang++ $T $I -std=c++17 -O2 -c src/tft_predictor.cpp    -o out/tft_predictor.o
           xcrun --sdk iphoneos clang++ $T $I -std=c++17 -O2 -c src/tft_hook_bridge.cpp  -o out/tft_hook_bridge.o
@@ -80,7 +82,7 @@ jobs:
           LLAMA_LIBS="llama-ios/src/libllama.a llama-ios/ggml/src/libggml.a llama-ios/ggml/src/ggml-metal/libggml-metal.a llama-ios/ggml/src/libggml-cpu.a llama-ios/ggml/src/libggml-base.a"
 
           xcrun --sdk iphoneos clang++ $T -Wl,-dead_strip \
-            out/main.o out/tft_hud_overlay.o out/tft_pip_overlay.o out/tft_meta_store.o out/tft_comp_views.o \
+            out/main.o out/tft_hud_overlay.o out/tft_pip_overlay.o out/tft_meta_store.o out/tft_comp_views.o out/tft_coach_screen.o out/tft_lang.o \
             out/tft_engine.o out/tft_predictor.o out/tft_hook_bridge.o out/tft_comp_advisor.o \
             $LLAMA_LIBS \
             -framework UIKit -framework Foundation -framework Metal -framework MetalKit -framework Accelerate \

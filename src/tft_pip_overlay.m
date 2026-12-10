@@ -17,7 +17,7 @@ static void *kPossibleCtx = &kPossibleCtx;
 
 @implementation TFTPiPOverlayController {
     __weak UIView *_hostView;
-    __weak TFTCoachHUDView *_hudView;
+    __weak TFTLiveHUDView *_hudView;
     UIView *_layerHost;
     AVSampleBufferDisplayLayer *_displayLayer;
     CMTimebaseRef _timebase;
@@ -28,11 +28,11 @@ static void *kPossibleCtx = &kPossibleCtx;
     BOOL _observing;
 }
 
-- (instancetype)initWithHostView:(UIView *)hostView hudView:(TFTCoachHUDView *)hudView {
+- (instancetype)initWithHostView:(UIView *)hostView hudView:(TFTLiveHUDView *)hudView {
     if ((self = [super init])) {
         _hostView = hostView;
         _hudView = hudView;
-        _renderSize = CGSizeMake(720, 400);
+        _renderSize = CGSizeMake(960, 500);
 
         // Layer phải "nhìn thấy được" với hệ thống: đặt nó trong thẻ HUD, phía sau một lớp phủ cùng màu.
         _layerHost = [[UIView alloc] initWithFrame:hudView.bounds];
@@ -58,7 +58,7 @@ static void *kPossibleCtx = &kPossibleCtx;
                                                                                     playbackDelegate:self];
             _pip = [[AVPictureInPictureController alloc] initWithContentSource:src];
             _pip.delegate = self;
-            _pip.requiresLinearPlayback = YES;
+            _pip.requiresLinearPlayback = NO;   // hiện nút tua ◀ ▶ để đổi cấp
             _pip.canStartPictureInPictureAutomaticallyFromInline = YES;
             [_pip addObserver:self forKeyPath:@"pictureInPicturePossible" options:NSKeyValueObservingOptionNew context:kPossibleCtx];
             _observing = YES;
@@ -152,11 +152,11 @@ static void *kPossibleCtx = &kPossibleCtx;
 }
 
 - (void)refreshFrame {
-    TFTCoachHUDView *hud = _hudView;
+    TFTLiveHUDView *hud = _hudView;
     if (!hud || !_displayLayer) return;
     if (!CGRectEqualToRect(_displayLayer.frame, _layerHost.bounds)) [self layoutLayer];
 
-    UIImage *img = [hud renderHUDImageWithSize:_renderSize];
+    UIImage *img = [hud renderImageWithSize:_renderSize pip:YES];
     CGImageRef cgImg = img.CGImage;
     if (!cgImg) return;
     size_t w = CGImageGetWidth(cgImg), h = CGImageGetHeight(cgImg);
@@ -213,8 +213,8 @@ static void *kPossibleCtx = &kPossibleCtx;
 
 - (CMTimeRange)pictureInPictureControllerTimeRangeForPlayback:(AVPictureInPictureController *)c {
     (void)c;
-    // Nội dung "trực tiếp": không có thanh tua.
-    return CMTimeRangeMake(kCMTimeNegativeInfinity, kCMTimePositiveInfinity);
+    // Khoảng thời gian hữu hạn để iOS hiện nút tua (dùng để đổi cấp).
+    return CMTimeRangeMake(kCMTimeZero, CMTimeMake(24 * 3600, 1));
 }
 
 - (BOOL)pictureInPictureControllerIsPlaybackPaused:(AVPictureInPictureController *)c {
@@ -226,18 +226,25 @@ static void *kPossibleCtx = &kPossibleCtx;
     (void)c;
     if (size.width >= 160 && size.height >= 90) {
         // Giữ ảnh nét: vẽ gấp đôi kích thước cửa sổ PiP.
-        _renderSize = CGSizeMake(MIN(1280, size.width * 2), MIN(720, size.height * 2));
+        _renderSize = CGSizeMake(MIN(1280, MAX(640, size.width * 2)), MIN(720, MAX(330, size.height * 2)));
         [self refreshFrame];
     }
 }
 
 - (void)pictureInPictureController:(AVPictureInPictureController *)c skipByInterval:(CMTime)interval completionHandler:(void (^)(void))done {
-    (void)c; (void)interval;
+    (void)c;
+    if (self.onSkip) self.onSkip(CMTimeGetSeconds(interval) >= 0 ? 1 : -1);
     [self refreshFrame];
     if (done) done();
 }
 
 #pragma mark - AVPictureInPictureControllerDelegate
+
+- (void)pictureInPictureController:(AVPictureInPictureController *)c restoreUserInterfaceForPictureInPictureStopWithCompletionHandler:(void (^)(BOOL))done {
+    (void)c;
+    if (self.onRestore) self.onRestore();
+    done(YES);
+}
 
 - (void)pictureInPictureControllerDidStartPictureInPicture:(AVPictureInPictureController *)c {
     (void)c;

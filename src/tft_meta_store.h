@@ -6,10 +6,14 @@ NS_ASSUME_NONNULL_BEGIN
 
 extern NSString *const TFTMetaStoreDidUpdateNotification;
 
-@interface TFTMetaItem : NSObject
+@interface TFTMetaItem : NSObject   // dùng cho cả trang bị và lõi (augment)
 @property (nonatomic, copy) NSString *key;
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, copy) NSString *imageURL;
+@property (nonatomic, copy) NSString *tier;     // lõi: S/A/B…
+@property (nonatomic, copy) NSString *desc;     // lõi: mô tả ngắn
+- (NSDictionary *)dictionary;
++ (instancetype)itemFromDictionary:(NSDictionary *)d;
 @end
 
 @interface TFTMetaUnit : NSObject
@@ -19,6 +23,8 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 @property (nonatomic) NSInteger cost;
 @property (nonatomic) NSInteger star;          // 0 = không rõ
 @property (nonatomic, copy) NSArray<TFTMetaItem *> *items;
+- (NSDictionary *)dictionary;
++ (instancetype)unitFromDictionary:(NSDictionary *)d;
 @end
 
 @interface TFTMetaComp : NSObject
@@ -36,6 +42,7 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 @property (nonatomic) NSInteger cost;           // tổng vàng (lolchess)
 @property (nonatomic, copy) NSArray<TFTMetaUnit *> *units;
 @property (nonatomic, copy) NSArray<NSString *> *augments;
+@property (nonatomic, copy) NSArray<NSString *> *augmentKeys;  // khoá gốc (lolchess)
 
 - (NSString *)carryName;
 - (NSString *)unitsCSV;
@@ -44,6 +51,18 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 - (const tft_comp_preset *)preset;
 - (NSDictionary *)dictionary;
 + (nullable instancetype)compFromDictionary:(NSDictionary *)d;
+@end
+
+// Hướng dẫn theo cấp: đội ra sân từng cấp, vòng nên lên cấp, cấp roll chính, lõi gợi ý.
+@interface TFTCompGuide : NSObject
+@property (nonatomic, copy) NSString *compId;
+@property (nonatomic, copy) NSString *note;     // nguồn dữ liệu
+@property (nonatomic, copy) NSDictionary<NSNumber *, NSArray<TFTMetaUnit *> *> *boards;   // 4…10
+@property (nonatomic, copy) NSDictionary<NSNumber *, NSString *> *timing;                 // cấp → "4-2"
+@property (nonatomic) NSInteger rollLevel;
+@property (nonatomic, copy) NSArray<TFTMetaItem *> *augments;
+@property (nonatomic, strong) NSDate *fetched;
+- (NSArray<TFTMetaUnit *> *)boardForLevel:(NSInteger)level;
 @end
 
 @interface TFTMetaStore : NSObject
@@ -58,6 +77,10 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 - (void)refreshWithCompletion:(nullable void (^)(BOOL ok, NSString *message))completion;
 - (nullable TFTMetaComp *)compWithId:(NSString *)compId;
 - (NSString *)updatedAgoText;
+// Tải hướng dẫn theo cấp cho một đội (có bộ nhớ đệm). Luôn gọi done trên main thread, kể cả khi lỗi (trả bản ước lượng).
+- (void)loadGuideForComp:(TFTMetaComp *)comp done:(void (^)(TFTCompGuide *guide))done;
+// Bản ước lượng tức thì (không cần mạng) từ đội cuối.
+- (TFTCompGuide *)fallbackGuideForComp:(TFTMetaComp *)comp;
 @end
 
 NS_ASSUME_NONNULL_END

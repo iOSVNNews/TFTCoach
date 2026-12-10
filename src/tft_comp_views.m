@@ -1,12 +1,49 @@
 #import "tft_comp_views.h"
+#import "tft_coach_screen.h"
+#import "tft_lang.h"
 #import <CommonCrypto/CommonDigest.h>
 #import <objc/runtime.h>
 
 #pragma mark - Image loader
 
 static const void *kURLKey = &kURLKey;
+NSString *const TFTImageLoaderDidLoadNotification = @"TFTImageLoaderDidLoadNotification";
 
 @implementation TFTImageLoader
+
++ (NSMutableSet *)inflight {
+    static NSMutableSet *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [NSMutableSet set]; });
+    return s;
+}
+
++ (UIImage *)cachedImageForURL:(NSString *)url {
+    if (!url.length) return nil;
+    UIImage *hit = [[self memory] objectForKey:url];
+    if (hit) return hit;
+    NSData *data = [NSData dataWithContentsOfURL:[self diskURLFor:url]];
+    UIImage *img = data ? [UIImage imageWithData:data] : nil;
+    if (img) { [[self memory] setObject:img forKey:url]; return img; }
+    @synchronized ([self inflight]) {
+        if ([[self inflight] containsObject:url]) return nil;
+        [[self inflight] addObject:url];
+    }
+    NSMutableURLRequest *req = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
+    [req setValue:@"Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15 Mobile/15E148" forHTTPHeaderField:@"User-Agent"];
+    [[NSURLSession.sharedSession dataTaskWithRequest:req completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        UIImage *im = d ? [UIImage imageWithData:d] : nil;
+        if (im) {
+            [d writeToURL:[self diskURLFor:url] atomically:YES];
+            [[self memory] setObject:im forKey:url];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                [NSNotificationCenter.defaultCenter postNotificationName:TFTImageLoaderDidLoadNotification object:url];
+            });
+        }
+        @synchronized ([self inflight]) { [[self inflight] removeObject:url]; }
+    }] resume];
+    return nil;
+}
 
 + (NSCache *)memory {
     static NSCache *c;
@@ -62,7 +99,7 @@ static const void *kURLKey = &kURLKey;
 
 #pragma mark - Colors
 
-static UIColor *CostColor(NSInteger cost) {
+UIColor *TFTCostColor(NSInteger cost) {
     switch (cost) {
         case 1: return [UIColor colorWithRed:0.62 green:0.65 blue:0.70 alpha:1];
         case 2: return [UIColor colorWithRed:0.20 green:0.78 blue:0.42 alpha:1];
@@ -73,7 +110,7 @@ static UIColor *CostColor(NSInteger cost) {
     }
 }
 
-static UIColor *TierColor(NSString *t) {
+UIColor *TFTTierColor(NSString *t) {
     if ([t isEqualToString:@"S"]) return [UIColor colorWithRed:0.95 green:0.33 blue:0.33 alpha:1];
     if ([t isEqualToString:@"A"]) return [UIColor colorWithRed:0.98 green:0.60 blue:0.20 alpha:1];
     if ([t isEqualToString:@"B"]) return [UIColor colorWithRed:0.96 green:0.80 blue:0.25 alpha:1];
@@ -85,6 +122,7 @@ static UIColor *TierColor(NSString *t) {
 
 @interface TFTUnitTile : UIView
 - (instancetype)initWithUnit:(TFTMetaUnit *)u side:(CGFloat)side fontSize:(CGFloat)fs;
+@property (nonatomic, strong) UIImageView *portrait;
 + (CGSize)sizeForSide:(CGFloat)side fontSize:(CGFloat)fs;
 @end
 
@@ -112,10 +150,11 @@ static UIColor *TierColor(NSString *t) {
         iv.clipsToBounds = YES;
         iv.layer.cornerRadius = 8;
         iv.layer.borderWidth = 2.5;
-        iv.layer.borderColor = CostColor(u.cost).CGColor;
+        iv.layer.borderColor = TFTCostColor(u.cost).CGColor;
         iv.backgroundColor = [UIColor colorWithWhite:0.18 alpha:1];
         [TFTImageLoader loadURL:u.imageURL into:iv];
         [self addSubview:iv];
+        _portrait = iv;
 
         CGFloat itemSide = floor(side / 3.0);
         CGFloat y = 12 + side + 1;
@@ -143,6 +182,66 @@ static UIColor *TierColor(NSString *t) {
         self.accessibilityLabel = u.name;
     }
     return self;
+}
+@end
+
+#pragma mark - Units grid
+
+@implementation TFTUnitsGridView {
+    CGFloat _laidOutWidth;
+    NSLayoutConstraint *_h;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        _fontSize = 13;
+        _maxSide = 68;
+        _h = [self.heightAnchor constraintEqualToConstant:10];
+        _h.priority = UILayoutPriorityDefaultHigh + 1;
+        _h.active = YES;
+    }
+    return self;
+}
+
+- (void)setUnits:(NSArray<TFTMetaUnit *> *)units { _units = [units copy]; _laidOutWidth = 0; [self setNeedsLayout]; }
+- (void)setFontSize:(CGFloat)f { _fontSize = f; _laidOutWidth = 0; [self setNeedsLayout]; }
+- (void)setHighlightNames:(NSSet<NSString *> *)h { _highlightNames = [h copy]; _laidOutWidth = 0; [self setNeedsLayout]; }
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    CGFloat w = self.bounds.size.width;
+    if (w <= 0 || w == _laidOutWidth) return;
+    _laidOutWidth = w;
+    for (UIView *v in self.subviews) [v removeFromSuperview];
+    NSUInteger n = _units.count;
+    if (!n) { _h.constant = 0; return; }
+    CGFloat gap = 6;
+    NSUInteger perRow = n <= 5 ? n : (NSUInteger)ceil(n / 2.0);
+    CGFloat side = MIN(_maxSide, floor((w - gap * (perRow - 1)) / perRow));
+    if (side < 44) { side = 44; perRow = MAX(1, (NSUInteger)floor((w + gap) / (side + gap))); }
+    CGSize tile = [TFTUnitTile sizeForSide:side fontSize:_fontSize];
+    NSUInteger rows = (n + perRow - 1) / perRow;
+    for (NSUInteger i = 0; i < n; i++) {
+        NSUInteger r = i / perRow, c = i % perRow;
+        NSUInteger inRow = MIN(perRow, n - r * perRow);
+        CGFloat rowW = inRow * tile.width + (inRow - 1) * gap;
+        TFTUnitTile *t = [[TFTUnitTile alloc] initWithUnit:_units[i] side:side fontSize:_fontSize];
+        t.frame = CGRectMake((w - rowW) / 2.0 + c * (tile.width + gap), r * (tile.height + 6), tile.width, tile.height);
+        if ([_highlightNames containsObject:_units[i].name]) {
+            t.portrait.layer.shadowColor = UIColor.systemGreenColor.CGColor;
+            UILabel *badge = [[UILabel alloc] initWithFrame:CGRectMake(side - 18, 12, 18, 16)];
+            badge.text = @"+";
+            badge.textAlignment = NSTextAlignmentCenter;
+            badge.font = [UIFont systemFontOfSize:14 weight:UIFontWeightHeavy];
+            badge.textColor = UIColor.whiteColor;
+            badge.backgroundColor = UIColor.systemGreenColor;
+            badge.layer.cornerRadius = 5;
+            badge.clipsToBounds = YES;
+            [t addSubview:badge];
+        }
+        [self addSubview:t];
+    }
+    _h.constant = rows * tile.height + (rows - 1) * 6;
 }
 @end
 
@@ -242,11 +341,11 @@ static UIColor *TierColor(NSString *t) {
 }
 
 - (void)showComp:(TFTMetaComp *)comp {
-    if (!comp) { [self showPlaceholder:@"Chưa chọn đội hình"]; return; }
+    if (!comp) { [self showPlaceholder:TFTL(@"Chưa chọn đội hình", @"No comp selected")]; return; }
     _comp = comp;
     NSString *tier = comp.tier.length ? comp.tier : @"–";
     _tierBadge.text = [NSString stringWithFormat:@" %@ ", tier];
-    _tierBadge.backgroundColor = TierColor(comp.tier);
+    _tierBadge.backgroundColor = TFTTierColor(comp.tier);
     _title.text = comp.tag.length ? [NSString stringWithFormat:@"%@  🔥%@", comp.name, comp.tag] : comp.name;
 
     NSMutableArray *sub = [NSMutableArray arrayWithObject:comp.source];
@@ -265,7 +364,7 @@ static UIColor *TierColor(NSString *t) {
             for (TFTMetaItem *it in u.items) [names addObject:it.name];
             [lines addObject:[NSString stringWithFormat:@"• %@: %@", u.name, [names componentsJoinedByString:@", "]]];
         }
-        if (comp.augments.count) [lines addObject:[NSString stringWithFormat:@"Lõi gợi ý: %@", [comp.augments componentsJoinedByString:@", "]]];
+        if (comp.augments.count) [lines addObject:[NSString stringWithFormat:TFTL(@"Lõi gợi ý: %@", @"Augments: %@"), [comp.augments componentsJoinedByString:@", "]]];
         _detail.text = [lines componentsJoinedByString:@"\n"];
     }
     _laidOutWidth = 0;
@@ -347,6 +446,7 @@ static UIColor *TierColor(NSString *t) {
 @end
 
 @implementation TFTCompListViewController {
+    BOOL _browse;
     CGFloat _fontSize;
     NSString *_selectedId;
     TFTCompPickHandler _onPick;
@@ -366,26 +466,46 @@ static UIColor *TierColor(NSString *t) {
     return self;
 }
 
+- (instancetype)initBrowseWithFontSize:(CGFloat)fontSize {
+    if ((self = [self initWithFontSize:fontSize selectedId:nil onPick:^(TFTMetaComp *c, int i) {}])) _browse = YES;
+    return self;
+}
+
+- (void)setFontSize:(CGFloat)fontSize { _fontSize = fontSize; [self.tableView reloadData]; }
+
+- (void)toggleLanguage { TFTSetEnglish(!TFTIsEnglish()); }
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    if (_browse) { _selectedId = [NSUserDefaults.standardUserDefaults stringForKey:@"selectedMetaCompId"]; [self reload]; }
+}
+
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"Chọn đội hình meta";
+    self.title = _browse ? TFTL(@"Đội hình meta", @"Meta comps") : TFTL(@"Chọn đội hình meta", @"Pick a meta comp");
     self.tableView.separatorStyle = UITableViewCellSeparatorStyleNone;
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 230;
     [self.tableView registerClass:[TFTCompCell class] forCellReuseIdentifier:@"comp"];
     [self.tableView registerClass:[UITableViewCell class] forCellReuseIdentifier:@"plain"];
 
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
+    if (_browse) {
+        UIBarButtonItem *lang = [[UIBarButtonItem alloc] initWithTitle:TFTL(@"EN", @"VI") style:UIBarButtonItemStylePlain target:self action:@selector(toggleLanguage)];
+        [lang setTitleTextAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:19 weight:UIFontWeightBold]} forState:UIControlStateNormal];
+        self.navigationItem.rightBarButtonItem = lang;
+    } else {
+        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
+    }
 
     UISearchController *sc = [[UISearchController alloc] initWithSearchResultsController:nil];
     sc.searchResultsUpdater = self;
     sc.obscuresBackgroundDuringPresentation = NO;
-    sc.searchBar.placeholder = @"Tìm đội / tướng (vd: Jinx)";
+    sc.searchBar.placeholder = TFTL(@"Tìm đội / tướng (vd: Jinx)", @"Search comp / champion (e.g. Jinx)");
     self.navigationItem.searchController = sc;
     self.navigationItem.hidesSearchBarWhenScrolling = NO;
 
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 96)];
-    _seg = [[UISegmentedControl alloc] initWithItems:@[@"Tất cả", @"lolchess.gg", @"MetaTFT"]];
+    _seg = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Tất cả", @"All"), @"lolchess.gg", @"MetaTFT"]];
     _seg.selectedSegmentIndex = 0;
     [_seg setTitleTextAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:MIN(18, _fontSize - 3) weight:UIFontWeightSemibold]} forState:UIControlStateNormal];
     [_seg addTarget:self action:@selector(reload) forControlEvents:UIControlEventValueChanged];
@@ -447,9 +567,9 @@ static UIColor *TierColor(NSString *t) {
     }
     _rows = rows;
     if (s.isRefreshing) {
-        _headerLabel.text = @"Đang tải meta mới nhất từ lolchess.gg và MetaTFT…";
+        _headerLabel.text = TFTL(@"Đang tải meta mới nhất từ lolchess.gg và MetaTFT…", @"Loading the latest meta from lolchess.gg and MetaTFT…");
     } else {
-        _headerLabel.text = [NSString stringWithFormat:@"%lu đội · %@%@%@", (unsigned long)rows.count, [s updatedAgoText],
+        _headerLabel.text = [NSString stringWithFormat:TFTL(@"%lu đội · %@%@%@", @"%lu comps · %@%@%@"), (unsigned long)rows.count, [s updatedAgoText],
                              s.patchLabel.length ? @" · " : @"", s.patchLabel];
     }
     [self.tableView reloadData];
@@ -459,12 +579,12 @@ static UIColor *TierColor(NSString *t) {
 
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return _rows.count;
-    return _query.length ? 0 : tft_comp_count();
+    return (_query.length || _browse) ? 0 : tft_comp_count();
 }
 
 - (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)section {
-    if (section == 0) return _rows.count ? nil : @"Chưa có dữ liệu — kéo xuống để tải";
-    return _query.length ? nil : @"Có sẵn trong app (khi không có mạng)";
+    if (section == 0) return _rows.count ? nil : TFTL(@"Chưa có dữ liệu — kéo xuống để tải", @"No data yet — pull down to load");
+    return (_query.length || _browse) ? nil : TFTL(@"Có sẵn trong app (khi không có mạng)", @"Built-in (offline)");
 }
 
 - (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
@@ -492,6 +612,13 @@ static UIColor *TierColor(NSString *t) {
 }
 
 - (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    if (_browse) {
+        if (ip.section != 0) return;
+        NSInteger lvl = TFTGlobalCurrentLevel > 0 ? TFTGlobalCurrentLevel : 8;
+        TFTCompDetailViewController *d = [[TFTCompDetailViewController alloc] initWithComp:_rows[ip.row] fontSize:_fontSize level:lvl];
+        [self.navigationController pushViewController:d animated:YES];
+        return;
+    }
     if (ip.section == 0) {
         if (_onPick) _onPick(_rows[ip.row], -1);
     } else {

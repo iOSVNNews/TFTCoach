@@ -48,6 +48,9 @@ typedef struct {
     char detail_reason[512];    // Full Vietnamese explanation
 } tft_econ_advice;
 
+// Ngôn ngữ câu tư vấn: false = tiếng Việt (mặc định), true = English.
+void tft_set_language_en(bool english);
+
 // Number of built-in preset comps (index 0 is "Tự theo prompt").
 int tft_comp_count(void);
 const tft_comp_preset *tft_comp_get(int index);

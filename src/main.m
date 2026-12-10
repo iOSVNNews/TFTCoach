@@ -4,7 +4,9 @@
 #import <stdatomic.h>
 #import "tft_comp_advisor.h"
 #import "tft_engine.h"
+#import "tft_coach_screen.h"
 #import "tft_comp_views.h"
+#import "tft_lang.h"
 #import "tft_hook_bridge.h"
 #import "tft_meta_store.h"
 #import "tft_hud_overlay.h"
@@ -17,6 +19,37 @@ static const long long kModelBytes = 639447008LL;
 
 static NSString *const kSystemDecision = @"Bạn là huấn luyện viên TFT Set 19 cấp Thách Đấu, điều khiển tool tự chơi. Đọc trạng thái và chỉ trả lời đúng một object JSON theo yêu cầu.";
 static NSString *const kSystemKnowledge = @"Bạn là chuyên gia TFT Set 19. Trả lời ngắn gọn, chính xác bằng tiếng Việt.";
+static NSString *const kSystemKnowledgeEN = @"You are a TFT Set 19 expert. Answer briefly and accurately in English.";
+
+// Model dùng chung cho mọi màn hình (không nạp lại khi đổi ngôn ngữ).
+static tft_engine *gEngine = NULL;
+static BOOL gUsingGPU = NO;
+
+// Một lần chạy AI từ màn hình Coach theo cấp.
+@interface TFTGenJob : NSObject
+@property (nonatomic, strong) NSMutableString *raw;
+@property (nonatomic, copy) void (^update)(NSString *text, BOOL done);
+@end
+@implementation TFTGenJob
+@end
+
+static NSString *StripThink(NSString *raw) {
+    NSRange close = [raw rangeOfString:@"</think>"];
+    if (close.location != NSNotFound) raw = [raw substringFromIndex:NSMaxRange(close)];
+    else if ([raw rangeOfString:@"<think>"].location != NSNotFound) return @"";
+    return [raw stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+static bool OnJobPiece(const char *utf8, void *user) {
+    TFTGenJob *job = (__bridge TFTGenJob *)user;
+    NSString *piece = [NSString stringWithUTF8String:utf8];
+    if (piece) dispatch_async(dispatch_get_main_queue(), ^{
+        [job.raw appendString:piece];
+        NSString *a = StripThink(job.raw);
+        if (job.update) job.update(a.length ? a : TFTL(@"Đang nghĩ…", @"Thinking…"), NO);
+    });
+    return true;
+}
 
 // Chuỗi C (UTF-8) → NSString. Không dùng %s trong stringWithFormat: iOS đọc %s theo bảng mã MacRoman
 // nên tiếng Việt bị vỡ thành ký tự lạ (lỗi font).
@@ -38,11 +71,11 @@ typedef NS_ENUM(NSInteger, TFTMode) {
 
 static NSString *ModeTitle(TFTMode m) {
     switch (m) {
-        case TFTModePlan: return @"Kế hoạch vòng";
-        case TFTModeEconomy: return @"Kinh tế: save / level / roll";
-        case TFTModeAugment: return @"Chọn lõi (augment)";
-        case TFTModeItem: return @"Ai cầm đồ";
-        case TFTModeKnowledge: return @"Hỏi đáp kiến thức";
+        case TFTModePlan: return TFTL(@"Kế hoạch vòng", @"Round plan");
+        case TFTModeEconomy: return TFTL(@"Kinh tế: save / level / roll", @"Economy: save / level / roll");
+        case TFTModeAugment: return TFTL(@"Chọn lõi (augment)", @"Pick augment");
+        case TFTModeItem: return TFTL(@"Ai cầm đồ", @"Who gets the item");
+        case TFTModeKnowledge: return TFTL(@"Hỏi đáp kiến thức", @"Knowledge Q&A");
         default: return @"";
     }
 }
@@ -102,21 +135,21 @@ static NSString *ModeTemplate(TFTMode m) {
 static NSString *JoinList(id v) {
     if ([v isKindOfClass:[NSArray class]]) {
         NSArray *a = v;
-        if (a.count == 0) return @"(không)";
+        if (a.count == 0) return TFTL(@"(không)", @"(none)");
         NSMutableArray *parts = [NSMutableArray array];
         for (id x in a) [parts addObject:[x description]];
         return [parts componentsJoinedByString:@", "];
     }
-    if (v == nil || v == [NSNull null]) return @"(không)";
+    if (v == nil || v == [NSNull null]) return TFTL(@"(không)", @"(none)");
     NSString *s = [v description];
-    return s.length ? s : @"(không)";
+    return s.length ? s : TFTL(@"(không)", @"(none)");
 }
 
 static NSString *ActionText(NSString *a) {
     NSString *k = a.lowercaseString;
-    if ([k isEqualToString:@"save"]) return @"TIẾT KIỆM — giữ vàng lấy lãi";
-    if ([k isEqualToString:@"level"]) return @"LÊN CẤP — mua XP";
-    if ([k isEqualToString:@"roll"]) return @"ROLL — đổi shop tìm tướng";
+    if ([k isEqualToString:@"save"]) return TFTL(@"TIẾT KIỆM — giữ vàng lấy lãi", @"SAVE — keep gold for interest");
+    if ([k isEqualToString:@"level"]) return TFTL(@"LÊN CẤP — mua XP", @"LEVEL — buy XP");
+    if ([k isEqualToString:@"roll"]) return TFTL(@"ROLL — đổi shop tìm tướng", @"ROLL — reroll the shop");
     return a;
 }
 
@@ -125,9 +158,9 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     NSMutableArray<NSString *> *lines = [NSMutableArray array];
     NSArray *order = @[@"action", @"pick", @"holder", @"carry", @"buy", @"sell", @"in", @"out", @"front", @"items"];
     NSDictionary *labels = @{
-        @"action": @"Hành động", @"pick": @"Chọn lõi số", @"holder": @"Đưa đồ cho",
-        @"carry": @"Carry chính", @"buy": @"Mua", @"sell": @"Bán", @"in": @"Đưa vào sân",
-        @"out": @"Rút về hàng chờ", @"front": @"Hàng trước", @"items": @"Ghép đồ"
+        @"action": TFTL(@"Hành động", @"Action"), @"pick": TFTL(@"Chọn lõi số", @"Pick augment #"), @"holder": TFTL(@"Đưa đồ cho", @"Give item to"),
+        @"carry": TFTL(@"Carry chính", @"Main carry"), @"buy": TFTL(@"Mua", @"Buy"), @"sell": TFTL(@"Bán", @"Sell"), @"in": TFTL(@"Đưa vào sân", @"Put on board"),
+        @"out": TFTL(@"Rút về hàng chờ", @"Bench"), @"front": TFTL(@"Hàng trước", @"Frontline"), @"items": TFTL(@"Ghép đồ", @"Items")
     };
     NSMutableArray *keys = [NSMutableArray array];
     for (NSString *k in order) if (d[k]) [keys addObject:k];
@@ -141,7 +174,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         } else if ([v isKindOfClass:[NSDictionary class]]) {
             NSDictionary *m = v;
             if (m.count == 0) {
-                [lines addObject:[NSString stringWithFormat:@"%@: (không)", label]];
+                [lines addObject:[NSString stringWithFormat:TFTL(@"%@: (không)", @"%@: (none)"), label]];
             } else {
                 [lines addObject:[NSString stringWithFormat:@"%@:", label]];
                 for (NSString *unit in m) {
@@ -158,6 +191,8 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 #pragma mark - View controller
 
 @interface CoachViewController : UIViewController <UITextViewDelegate, NSURLSessionDownloadDelegate>
+- (void)attachBubbleToWindow:(UIWindow *)window;
+- (TFTPiPOverlayController *)pipRef;
 @end
 
 @implementation CoachViewController {
@@ -191,7 +226,10 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     tft_econ_advice _lastAdvice;
     int _compIndex;
     BOOL _alertsEnabled;
-    TFTCoachHUDView *_hudPreview;
+    TFTLiveHUDView *_hudPreview;
+    TFTCompGuide *_guide;
+    NSInteger _hudLevel;
+    TFTFloatingBubble *_bubble;
     UITextView *_econBanner;
     TFTPiPOverlayController *_pip;
     UIButton *_pipButton;
@@ -319,6 +357,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = @"TFT Coach";
+    self.tabBarItem.title = @"HUD & AI";
     self.view.backgroundColor = UIColor.systemBackgroundColor;
 
     UIBarButtonItem *smaller = [[UIBarButtonItem alloc] initWithTitle:@"A−" style:UIBarButtonItemStylePlain target:self action:@selector(fontSmaller)];
@@ -330,7 +369,9 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     }
     self.navigationItem.rightBarButtonItems = @[bigger, smaller];
     UIBarButtonItem *info = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"info.circle"] style:UIBarButtonItemStylePlain target:self action:@selector(showInfo)];
-    self.navigationItem.leftBarButtonItem = info;
+    UIBarButtonItem *lang = [[UIBarButtonItem alloc] initWithTitle:TFTL(@"EN", @"VI") style:UIBarButtonItemStylePlain target:self action:@selector(toggleLanguage)];
+    [lang setTitleTextAttributes:@{NSFontAttributeName: barFont} forState:UIControlStateNormal];
+    self.navigationItem.leftBarButtonItems = @[info, lang];
 
     _scroll = [UIScrollView new];
     _scroll.translatesAutoresizingMaskIntoConstraints = NO;
@@ -357,7 +398,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     ]];
 
     // Status + download
-    _statusLabel = [self sectionLabel:@"Đang nạp model…"];
+    _statusLabel = [self sectionLabel:TFTL(@"Đang nạp model…", @"Loading model…")];
     _statusLabel.textColor = UIColor.secondaryLabelColor;
     [_stack addArrangedSubview:_statusLabel];
 
@@ -365,12 +406,14 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     _progress.hidden = YES;
     [_stack addArrangedSubview:_progress];
 
-    _downloadButton = [self smallButton:@"Tải model (610 MB)" icon:@"arrow.down.circle" action:@selector(downloadModel)];
+    _downloadButton = [self smallButton:TFTL(@"Tải model (610 MB)", @"Download model (610 MB)") icon:@"arrow.down.circle" action:@selector(downloadModel)];
     _downloadButton.hidden = YES;
     [_stack addArrangedSubview:_downloadButton];
 
     // Live HUD card (rank/LP, Model #N, econ save/roll alert, Qwen summary, round win %, lobby pace)
-    _hudPreview = [TFTCoachHUDView new];
+    _hudPreview = [TFTLiveHUDView new];
+    UITapGestureRecognizer *hudTap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openCoach)];
+    [_hudPreview addGestureRecognizer:hudTap];
     [_stack addArrangedSubview:_hudPreview];
 
     _econBanner = [self textBox:NO];
@@ -381,29 +424,32 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     __weak typeof(self) weakPiP = self;
     _pip.onError = ^(NSString *msg) { [weakPiP flashStatus:msg]; };
     _pip.onStateChange = ^(BOOL active) { [weakPiP updatePiPButton:active]; };
+    _pip.onSkip = ^(NSInteger dir) { [weakPiP stepLevel:dir]; };
+    _pip.onRestore = ^{ dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [weakPiP openCoach]; }); };
+    _hudPreview.onImagesLoaded = ^{ [weakPiP.pipRef refreshFrame]; };
 
-    _pipButton = [self gridButton:@"HUD nổi" icon:@"pip.enter" action:@selector(togglePiP)];
-    _alertButton = [self gridButton:(_alertsEnabled ? @"Báo: Bật" : @"Báo: Tắt")
+    _pipButton = [self gridButton:TFTL(@"HUD nổi", @"Floating HUD") icon:@"pip.enter" action:@selector(togglePiP)];
+    _alertButton = [self gridButton:(_alertsEnabled ? TFTL(@"Báo: Bật", @"Alerts: On") : TFTL(@"Báo: Tắt", @"Alerts: Off"))
                                icon:(_alertsEnabled ? @"bell.badge.fill" : @"bell.slash")
                              action:@selector(toggleAlerts)];
     [_stack addArrangedSubview:[self rowOf:@[_pipButton, _alertButton]]];
     [_stack addArrangedSubview:[self rowOf:@[
-        [self gridButton:@"Thắng" icon:@"checkmark.circle" action:@selector(recordRoundWon)],
-        [self gridButton:@"Thua" icon:@"xmark.circle" action:@selector(recordRoundLost)],
-        [self gridButton:@"Ghi trận" icon:@"flag.checkered" action:@selector(recordMatchTapped)],
+        [self gridButton:TFTL(@"Thắng", @"Won") icon:@"checkmark.circle" action:@selector(recordRoundWon)],
+        [self gridButton:TFTL(@"Thua", @"Lost") icon:@"xmark.circle" action:@selector(recordRoundLost)],
+        [self gridButton:TFTL(@"Ghi trận", @"Log game") icon:@"flag.checkered" action:@selector(recordMatchTapped)],
     ]]];
 
     // Đội hình đang theo (ảnh tướng + trang bị, tự cập nhật từ lolchess.gg & MetaTFT)
     [_stack setCustomSpacing:18 afterView:_stack.arrangedSubviews.lastObject];
-    UILabel *compTitle = [self sectionLabel:@"Đội hình đang theo"];
+    UILabel *compTitle = [self sectionLabel:TFTL(@"Đội hình đang theo", @"Comp you're following")];
     [_stack addArrangedSubview:compTitle];
     _compCard = [TFTCompCardView new];
-    UITapGestureRecognizer *tapCard = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openCompPicker)];
+    UITapGestureRecognizer *tapCard = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(openCoach)];
     [_compCard addGestureRecognizer:tapCard];
     [_stack addArrangedSubview:_compCard];
 
-    _compButton = [self gridButton:@"Đổi đội hình" icon:@"square.grid.3x3.fill" action:@selector(openCompPicker)];
-    _metaRefreshButton = [self gridButton:@"Cập nhật meta" icon:@"arrow.clockwise" action:@selector(refreshMetaTapped)];
+    _compButton = [self gridButton:TFTL(@"Đổi đội hình", @"Change comp") icon:@"square.grid.3x3.fill" action:@selector(openCompPicker)];
+    _metaRefreshButton = [self gridButton:TFTL(@"Cập nhật meta", @"Update meta") icon:@"arrow.clockwise" action:@selector(refreshMetaTapped)];
     [_stack addArrangedSubview:[self rowOf:@[_compButton, _metaRefreshButton]]];
     _metaInfoLabel = [self sectionLabel:@""];
     _metaInfoLabel.textColor = UIColor.secondaryLabelColor;
@@ -420,13 +466,13 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     [_scalable addObject:_modeButton];
     [_stack addArrangedSubview:_modeButton];
 
-    [_stack addArrangedSubview:[self sectionLabel:@"Trạng thái ván (sửa theo ván của bạn):"]];
+    [_stack addArrangedSubview:[self sectionLabel:TFTL(@"Trạng thái ván (sửa theo ván của bạn):", @"Game state (edit to match your game, Vietnamese template):")]];
 
     _input = [self textBox:YES];
     _input.delegate = self;
     [_input.heightAnchor constraintEqualToConstant:280].active = YES;
     UIToolbar *bar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
-    UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithTitle:@"Xong" style:UIBarButtonItemStyleDone target:self action:@selector(hideKeyboard)];
+    UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithTitle:TFTL(@"Xong", @"Done") style:UIBarButtonItemStyleDone target:self action:@selector(hideKeyboard)];
     [done setTitleTextAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:20 weight:UIFontWeightSemibold]} forState:UIControlStateNormal];
     bar.items = @[[[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemFlexibleSpace target:nil action:nil], done];
     [bar sizeToFit];
@@ -434,9 +480,9 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     [_stack addArrangedSubview:_input];
 
     UIStackView *tools = [[UIStackView alloc] initWithArrangedSubviews:@[
-        [self smallButton:@"Mẫu" icon:@"doc.text" action:@selector(resetTemplate)],
-        [self smallButton:@"Dán" icon:@"doc.on.clipboard" action:@selector(pasteInput)],
-        [self smallButton:@"Xoá" icon:@"trash" action:@selector(clearInput)],
+        [self smallButton:TFTL(@"Mẫu", @"Template") icon:@"doc.text" action:@selector(resetTemplate)],
+        [self smallButton:TFTL(@"Dán", @"Paste") icon:@"doc.on.clipboard" action:@selector(pasteInput)],
+        [self smallButton:TFTL(@"Xoá", @"Clear") icon:@"trash" action:@selector(clearInput)],
     ]];
     tools.axis = UILayoutConstraintAxisHorizontal;
     tools.distribution = UIStackViewDistributionFillEqually;
@@ -452,22 +498,22 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     [_scalable addObject:_askButton];
     [_stack addArrangedSubview:_askButton];
 
-    _resultTitle = [self sectionLabel:@"Kết quả"];
+    _resultTitle = [self sectionLabel:TFTL(@"Kết quả", @"Result")];
     [_stack addArrangedSubview:_resultTitle];
     _answer = [self textBox:NO];
-    _answer.text = @"Bấm “HỎI MODEL” để nhận gợi ý.";
+    _answer.text = TFTL(@"Bấm “HỎI MODEL” để nhận gợi ý.", @"Tap “ASK MODEL” for advice.");
     [_stack addArrangedSubview:_answer];
 
     UIStackView *copyRow = [[UIStackView alloc] initWithArrangedSubviews:@[
-        [self smallButton:@"Chép kết quả" icon:@"doc.on.doc" action:@selector(copyAnswer)],
-        [self smallButton:@"Chép bản gốc" icon:@"curlybraces" action:@selector(copyRaw)],
+        [self smallButton:TFTL(@"Chép kết quả", @"Copy result") icon:@"doc.on.doc" action:@selector(copyAnswer)],
+        [self smallButton:TFTL(@"Chép bản gốc", @"Copy raw") icon:@"curlybraces" action:@selector(copyRaw)],
     ]];
     copyRow.axis = UILayoutConstraintAxisHorizontal;
     copyRow.distribution = UIStackViewDistributionFillEqually;
     copyRow.spacing = 8;
     [_stack addArrangedSubview:copyRow];
 
-    _thinkTitle = [self sectionLabel:@"Model suy nghĩ:"];
+    _thinkTitle = [self sectionLabel:TFTL(@"Model suy nghĩ:", @"Model reasoning:")];
     _thinkTitle.textColor = UIColor.secondaryLabelColor;
     [_stack addArrangedSubview:_thinkTitle];
     _think = [self textBox:NO];
@@ -490,6 +536,11 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(metaUpdated) name:TFTMetaStoreDidUpdateNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appForeground) name:UIApplicationWillEnterForegroundNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(followComp:) name:TFTFollowCompNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(levelPicked:) name:TFTLevelChangedNotification object:nil];
+    __weak typeof(self) weakAI = self;
+    TFTGlobalAskAI = ^(NSString *prompt, void (^update)(NSString *, BOOL)) { [weakAI runLevelAI:prompt update:update]; };
+    [self loadGuide];
     [TFTMetaStore.shared refreshIfStale];
     _metaTimer = [NSTimer scheduledTimerWithTimeInterval:30 * 60 repeats:YES block:^(NSTimer *t) {
         (void)t;
@@ -515,9 +566,9 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     } else {
         const tft_comp_preset *p = tft_comp_get(_compIndex);
         if (_compIndex == 0) {
-            [_compCard showPlaceholder:@"Tự theo bài trong khung nhập — chạm để chọn đội meta"];
+            [_compCard showPlaceholder:TFTL(@"Tự theo bài trong khung nhập — chạm để chọn đội meta", @"Following the text box — tap to pick a meta comp")];
         } else {
-            [_compCard showPlaceholder:[NSString stringWithFormat:@"%@ (%@) — chạm để chọn đội meta có ảnh", U(p->name), U(p->style_label)]];
+            [_compCard showPlaceholder:[NSString stringWithFormat:TFTL(@"%@ (%@) — chạm để chọn đội meta có ảnh", @"%@ (%@) — tap to pick a meta comp with images"), U(p->name), U(p->style_label)]];
         }
     }
     [self updateMetaInfo];
@@ -527,9 +578,9 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     TFTMetaStore *st = TFTMetaStore.shared;
     NSString *info;
     if (st.isRefreshing) {
-        info = @"Đang tải meta mới nhất từ lolchess.gg và MetaTFT…";
+        info = TFTL(@"Đang tải meta mới nhất từ lolchess.gg và MetaTFT…", @"Loading the latest meta from lolchess.gg and MetaTFT…");
     } else {
-        info = [NSString stringWithFormat:@"Meta %@ · %lu đội%@%@", [st updatedAgoText], (unsigned long)st.comps.count,
+        info = [NSString stringWithFormat:TFTL(@"Meta %@ · %lu đội%@%@", @"Meta %@ · %lu comps%@%@"), [st updatedAgoText], (unsigned long)st.comps.count,
                 st.patchLabel.length ? @" · " : @"", st.patchLabel];
         if (st.lastError.length) info = [info stringByAppendingFormat:@"\n⚠️ %@", st.lastError];
     }
@@ -548,7 +599,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
             _selectedComp = fresh;
             [NSUserDefaults.standardUserDefaults setObject:[fresh dictionary] forKey:@"selectedMetaComp"];
             [_compCard showComp:fresh];
-            [self refreshHUDFromState];
+            [self loadGuide];
         }
     }
     [self updateMetaInfo];
@@ -570,7 +621,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         [weakSelf pickComp:comp preset:presetIndex];
     }];
     UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:vc];
-    [self presentViewController:nav animated:YES completion:nil];
+    [[self topController] presentViewController:nav animated:YES completion:nil];
 }
 
 - (void)pickComp:(TFTMetaComp *)comp preset:(int)presetIndex {
@@ -586,8 +637,9 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         [ud removeObjectForKey:@"selectedMetaComp"];
     }
     [ud setObject:_selectedCompId forKey:@"selectedMetaCompId"];
+    _hudLevel = 0;
     [self showSelectedComp];
-    [self refreshHUDFromState];
+    [self loadGuide];
 }
 
 - (void)rebuildModeMenu {
@@ -600,9 +652,9 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         a.state = (i == _mode) ? UIMenuElementStateOn : UIMenuElementStateOff;
         [actions addObject:a];
     }
-    _modeButton.menu = [UIMenu menuWithTitle:@"Chọn chế độ" children:actions];
+    _modeButton.menu = [UIMenu menuWithTitle:TFTL(@"Chọn chế độ", @"Choose mode") children:actions];
     UIButtonConfiguration *c = _modeButton.configuration;
-    c.title = [NSString stringWithFormat:@"Chế độ: %@  ▾", ModeTitle(_mode)];
+    c.title = [NSString stringWithFormat:TFTL(@"Chế độ: %@  ▾", @"Mode: %@  ▾"), ModeTitle(_mode)];
     c.image = [UIImage systemImageNamed:ModeIcon(_mode)];
     _modeButton.configuration = c;
     [self applyFontToButton:_modeButton bold:YES];
@@ -648,6 +700,8 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     }
 }
 
+- (void)toggleLanguage { TFTSetEnglish(!TFTIsEnglish()); }
+
 - (void)fontSmaller { _fontSize = MAX(14, _fontSize - 2); [self saveFont]; }
 - (void)fontBigger { _fontSize = MIN(40, _fontSize + 2); [self saveFont]; }
 - (void)saveFont {
@@ -692,8 +746,8 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     if (s.length) { _input.text = s; [self saveInput]; [self refreshHUDFromState]; }
 }
 - (void)hideKeyboard { [self.view endEditing:YES]; }
-- (void)copyAnswer { UIPasteboard.generalPasteboard.string = _answer.text ?: @""; [self flashStatus:@"Đã chép kết quả."]; }
-- (void)copyRaw { UIPasteboard.generalPasteboard.string = [_raw copy]; [self flashStatus:@"Đã chép bản gốc của model."]; }
+- (void)copyAnswer { UIPasteboard.generalPasteboard.string = _answer.text ?: @""; [self flashStatus:TFTL(@"Đã chép kết quả.", @"Result copied.")]; }
+- (void)copyRaw { UIPasteboard.generalPasteboard.string = [_raw copy]; [self flashStatus:TFTL(@"Đã chép bản gốc của model.", @"Raw model output copied.")]; }
 
 - (void)flashStatus:(NSString *)s {
     _speedLabel.text = s;
@@ -749,15 +803,23 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 }
 
 - (void)startLoadingModel {
+    if (gEngine) {
+        _engine = gEngine;
+        _usingGPU = gUsingGPU;
+        _statusLabel.text = gUsingGPU ? TFTL(@"Model sẵn sàng (chạy bằng GPU).", @"Model ready (GPU).") : TFTL(@"Model sẵn sàng (chạy bằng CPU).", @"Model ready (CPU).");
+        _downloadButton.hidden = YES;
+        [self updateAskButton];
+        return;
+    }
     NSString *path = [self findModelPath];
     if (!path) {
-        _statusLabel.text = @"Chưa có model trong máy. Bấm nút bên dưới để tải (610 MB, chỉ tải 1 lần), hoặc chép file .gguf vào app Tệp › Trên iPhone › TFT Coach rồi mở lại app.";
+        _statusLabel.text = TFTL(@"Chưa có model trong máy. Bấm nút bên dưới để tải (610 MB, chỉ tải 1 lần), hoặc chép file .gguf vào app Tệp › Trên iPhone › TFT Coach rồi mở lại app.", @"No model on this phone yet. Tap below to download (610 MB, once), or copy the .gguf file to Files › On My iPhone › TFT Coach and reopen the app.");
         _downloadButton.hidden = NO;
         [self updateAskButton];
         return;
     }
     _downloadButton.hidden = YES;
-    _statusLabel.text = @"Đang nạp model… (vài giây)";
+    _statusLabel.text = TFTL(@"Đang nạp model… (vài giây)", @"Loading model… (a few seconds)");
     _busy = YES;
     [self updateAskButton];
     dispatch_async(_queue, ^{
@@ -773,10 +835,12 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
             self->_busy = NO;
             self->_engine = e;
             self->_usingGPU = gpu;
+            gEngine = e;
+            gUsingGPU = gpu;
             if (e) {
-                self->_statusLabel.text = gpu ? @"Model sẵn sàng (chạy bằng GPU)." : @"Model sẵn sàng (chạy bằng CPU).";
+                self->_statusLabel.text = gpu ? TFTL(@"Model sẵn sàng (chạy bằng GPU).", @"Model ready (GPU).") : TFTL(@"Model sẵn sàng (chạy bằng CPU).", @"Model ready (CPU).");
             } else {
-                self->_statusLabel.text = [NSString stringWithFormat:@"Lỗi nạp model: %@", msg];
+                self->_statusLabel.text = [NSString stringWithFormat:TFTL(@"Lỗi nạp model: %@", @"Model load error: %@"), msg];
                 self->_downloadButton.hidden = NO;
             }
             [self updateAskButton];
@@ -789,7 +853,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     _downloadButton.enabled = NO;
     _progress.hidden = NO;
     _progress.progress = 0;
-    _statusLabel.text = @"Đang tải model… Giữ app mở, không khoá màn hình.";
+    _statusLabel.text = TFTL(@"Đang tải model… Giữ app mở, không khoá màn hình.", @"Downloading model… Keep the app open, don't lock the screen.");
     NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration defaultSessionConfiguration];
     cfg.timeoutIntervalForResource = 60 * 60;
     _session = [NSURLSession sessionWithConfiguration:cfg delegate:self delegateQueue:NSOperationQueue.mainQueue];
@@ -800,7 +864,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 - (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)downloadTask didWriteData:(int64_t)bytesWritten totalBytesWritten:(int64_t)total totalBytesExpectedToWrite:(int64_t)expected {
     if (expected <= 0) expected = kModelBytes;
     _progress.progress = (float)total / (float)expected;
-    _statusLabel.text = [NSString stringWithFormat:@"Đang tải model… %.0f / %.0f MB", total / 1048576.0, expected / 1048576.0];
+    _statusLabel.text = [NSString stringWithFormat:TFTL(@"Đang tải model… %.0f / %.0f MB", @"Downloading model… %.0f / %.0f MB"), total / 1048576.0, expected / 1048576.0];
 }
 
 - (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)downloadTask didFinishDownloadingToURL:(NSURL *)location {
@@ -808,14 +872,14 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:location.path error:nil];
     long long size = [attrs fileSize];
     if (resp.statusCode != 200 || size < 100 * 1024 * 1024) {
-        _statusLabel.text = [NSString stringWithFormat:@"Tải lỗi (mã %ld). Thử lại sau.", (long)resp.statusCode];
+        _statusLabel.text = [NSString stringWithFormat:TFTL(@"Tải lỗi (mã %ld). Thử lại sau.", @"Download failed (code %ld). Try again later."), (long)resp.statusCode];
         return;
     }
     NSURL *dest = [[self documentsDir] URLByAppendingPathComponent:kModelFileName];
     [NSFileManager.defaultManager removeItemAtURL:dest error:nil];
     NSError *err = nil;
     if (![NSFileManager.defaultManager moveItemAtURL:location toURL:dest error:&err]) {
-        _statusLabel.text = [NSString stringWithFormat:@"Không lưu được model: %@", err.localizedDescription];
+        _statusLabel.text = [NSString stringWithFormat:TFTL(@"Không lưu được model: %@", @"Could not save model: %@"), err.localizedDescription];
     }
 }
 
@@ -826,7 +890,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     _progress.hidden = YES;
     _downloadButton.enabled = YES;
     if (error) {
-        _statusLabel.text = [NSString stringWithFormat:@"Tải lỗi: %@. Bấm tải lại.", error.localizedDescription];
+        _statusLabel.text = [NSString stringWithFormat:TFTL(@"Tải lỗi: %@. Bấm tải lại.", @"Download error: %@. Tap to retry."), error.localizedDescription];
         return;
     }
     if ([self findModelPath]) [self startLoadingModel];
@@ -837,11 +901,11 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 - (void)updateAskButton {
     UIButtonConfiguration *c = _askButton.configuration;
     if (_busy && _engine) {
-        c.title = @"DỪNG";
+        c.title = TFTL(@"DỪNG", @"STOP");
         c.image = [UIImage systemImageNamed:@"stop.circle.fill"];
         c.baseBackgroundColor = UIColor.systemRedColor;
     } else {
-        c.title = @"HỎI MODEL";
+        c.title = TFTL(@"HỎI MODEL", @"ASK MODEL");
         c.image = [UIImage systemImageNamed:@"brain.head.profile"];
         c.baseBackgroundColor = UIColor.systemBlueColor;
     }
@@ -858,24 +922,26 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     if (!_engine) return;
     if (_busy) { atomic_store(&_stop, true); return; }
     NSString *question = [_input.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (question.length == 0) { [self flashStatus:@"Hãy nhập nội dung trước."]; return; }
+    if (question.length == 0) { [self flashStatus:TFTL(@"Hãy nhập nội dung trước.", @"Enter something first.")]; return; }
     [self hideKeyboard];
     [self saveInput];
 
     _busy = YES;
     atomic_store(&_stop, false);
     [_raw setString:@""];
-    _answer.text = @"Đang nghĩ…";
+    _answer.text = TFTL(@"Đang nghĩ…", @"Thinking…");
     _think.text = @"";
     _speedLabel.text = @"";
     [self updateAskButton];
 
-    NSString *sys = (_mode == TFTModeKnowledge) ? kSystemKnowledge : kSystemDecision;
+    NSString *sys = (_mode == TFTModeKnowledge) ? (TFTIsEnglish() ? kSystemKnowledgeEN : kSystemKnowledge) : kSystemDecision;
     NSString *promptToSend = question;
     if (_mode == TFTModePlan || _mode == TFTModeEconomy || _mode == TFTModeAugment) {
         char injected[8192];
         tft_comp_inject_into_prompt([self currentPreset], question.UTF8String, injected, sizeof(injected));
-        if (injected[0]) promptToSend = [NSString stringWithUTF8String:injected];
+        if (injected[0]) promptToSend = U(injected);
+        NSString *boardLine = [self levelBoardLine];
+        if (boardLine.length) promptToSend = [promptToSend stringByAppendingFormat:@"\n%@", boardLine];
     }
     int maxTok = ModeMaxTokens(_mode);
     BOOL knowledge = (_mode == TFTModeKnowledge);
@@ -929,19 +995,19 @@ static bool OnPiece(const char *utf8, void *user) {
     NSString *t, *a;
     [self splitRaw:_raw think:&t answer:&a];
     _think.text = t;
-    _answer.text = a.length ? a : @"Đang nghĩ…";
+    _answer.text = a.length ? a : TFTL(@"Đang nghĩ…", @"Thinking…");
 }
 
 - (void)finishWithTokens:(int)n speed:(double)tps error:(NSString *)err knowledge:(BOOL)knowledge {
     _busy = NO;
     [self updateAskButton];
     if (n < 0) {
-        _answer.text = [NSString stringWithFormat:@"Lỗi: %@", err];
+        _answer.text = [NSString stringWithFormat:TFTL(@"Lỗi: %@", @"Error: %@"), err];
         return;
     }
     NSString *t, *a;
     [self splitRaw:_raw think:&t answer:&a];
-    _think.text = t.length ? t : @"(không có)";
+    _think.text = t.length ? t : TFTL(@"(không có)", @"(none)");
 
     NSString *compactDecision = a;
     if (!knowledge) {
@@ -962,9 +1028,9 @@ static bool OnPiece(const char *utf8, void *user) {
     _lastThink = t;
     _lastDecision = compactDecision;
     [self refreshHUDFromState];
-    _answer.text = a.length ? a : @"(Model không trả lời — thử lại hoặc rút gọn nội dung.)";
+    _answer.text = a.length ? a : TFTL(@"(Model không trả lời — thử lại hoặc rút gọn nội dung.)", @"(No answer — try again or shorten the input.)");
     BOOL stopped = atomic_load(&_stop);
-    _speedLabel.text = [NSString stringWithFormat:@"%@%d token · %.1f token/giây · %@", stopped ? @"Đã dừng · " : @"", n, tps, _usingGPU ? @"GPU" : @"CPU"];
+    _speedLabel.text = [NSString stringWithFormat:TFTL(@"%@%d token · %.1f token/giây · %@", @"%@%d tokens · %.1f tokens/s · %@"), stopped ? TFTL(@"Đã dừng · ", @"Stopped · ") : @"", n, tps, _usingGPU ? @"GPU" : @"CPU"];
 }
 
 #pragma mark - HUD, PiP, Predictor & Hook Bridge
@@ -990,15 +1056,15 @@ static bool OnPiece(const char *utf8, void *user) {
     _alertsEnabled = !_alertsEnabled;
     [NSUserDefaults.standardUserDefaults setBool:_alertsEnabled forKey:@"alertsEnabled"];
     UIButtonConfiguration *c = _alertButton.configuration;
-    c.title = _alertsEnabled ? @"Báo: Bật" : @"Báo: Tắt";
+    c.title = _alertsEnabled ? TFTL(@"Báo: Bật", @"Alerts: On") : TFTL(@"Báo: Tắt", @"Alerts: Off");
     c.image = [UIImage systemImageNamed:(_alertsEnabled ? @"bell.badge.fill" : @"bell.slash")];
     _alertButton.configuration = c;
     [self applyFontToButton:_alertButton bold:NO];
     if (_alertsEnabled) {
         [self requestNotificationPermission];
-        [self flashStatus:@"Đã bật thông báo real-time giữ vàng / roll."];
+        [self flashStatus:TFTL(@"Đã bật thông báo real-time giữ vàng / roll.", @"Real-time save / roll alerts on.")];
     } else {
-        [self flashStatus:@"Đã tắt thông báo real-time."];
+        [self flashStatus:TFTL(@"Đã tắt thông báo real-time.", @"Real-time alerts off.")];
     }
 }
 
@@ -1022,7 +1088,7 @@ static bool OnPiece(const char *utf8, void *user) {
     UNMutableNotificationContent *content = [UNMutableNotificationContent new];
     content.title = [NSString stringWithFormat:@"TFT Coach · %@", U(_lastAdvice.comp_name)];
     if (hasShopHit) {
-        content.body = [NSString stringWithFormat:@"%@\n🎯 Shop có: %@", U(_lastAdvice.alert_line), U(_lastAdvice.shop_hits)];
+        content.body = [NSString stringWithFormat:TFTL(@"%@\n🎯 Shop có: %@", @"%@\n🎯 In shop: %@"), U(_lastAdvice.alert_line), U(_lastAdvice.shop_hits)];
     } else {
         content.body = [NSString stringWithFormat:@"%@\n%@", U(_lastAdvice.alert_line), U(_lastAdvice.detail_reason)];
     }
@@ -1048,7 +1114,7 @@ static bool OnPiece(const char *utf8, void *user) {
     NSMutableString *banner = [NSMutableString stringWithFormat:@"%@\n%@",
                                U(_lastAdvice.alert_line), U(_lastAdvice.detail_reason)];
     if (_lastAdvice.shop_hits[0]) {
-        [banner appendFormat:@"\n🎯 Shop có tướng đội mẫu: %@", U(_lastAdvice.shop_hits)];
+        [banner appendFormat:TFTL(@"\n🎯 Shop có tướng đội mẫu: %@", @"\n🎯 Comp units in shop: %@"), U(_lastAdvice.shop_hits)];
     }
     _econBanner.text = banner;
     if (_lastAdvice.action == TFT_ECON_ROLL_ALLIN || _lastAdvice.action == TFT_ECON_ROLL_SLOW) {
@@ -1059,23 +1125,179 @@ static bool OnPiece(const char *utf8, void *user) {
         _econBanner.backgroundColor = [UIColor colorWithRed:0.20 green:0.75 blue:0.45 alpha:0.18];
     }
 
-    char hudBuf[2400];
-    tft_format_hud_text_full(&_predictor, &_parsed, _lastElapsedSecs,
-                             _lastAdvice.alert_line, _lastAdvice.shop_hits,
-                             _lastThink.UTF8String, _lastDecision.UTF8String,
-                             hudBuf, sizeof(hudBuf));
-    [_hudPreview updateWithHUDText:[NSString stringWithUTF8String:hudBuf]];
+    TFTGlobalCurrentLevel = [self effectiveLevel];
+    TFTGlobalStateText = _parsed.valid ? [NSString stringWithFormat:@"vòng %d-%d, cấp %d, %d vàng, %d máu",
+                                          _parsed.stage_major, _parsed.stage_minor, _parsed.level, _parsed.gold, _parsed.hp] : nil;
+    _hudPreview.model = [self buildHUDModel];
     [_pip refreshFrame];
     [self maybeDispatchRealTimeAlert];
 }
 
+#pragma mark Level coach
+
+- (TFTPiPOverlayController *)pipRef { return _pip; }
+
+- (NSInteger)effectiveLevel {
+    NSInteger L = _hudLevel;
+    if (L <= 0) L = _parsed.valid && _parsed.level > 0 ? _parsed.level : (_guide.rollLevel ?: 8);
+    return MIN(10, MAX(4, L));
+}
+
+- (void)stepLevel:(NSInteger)dir {
+    _hudLevel = MIN(10, MAX(4, [self effectiveLevel] + dir));
+    [self refreshHUDFromState];
+    [_pip refreshFrame];
+}
+
+- (void)levelPicked:(NSNotification *)n {
+    _hudLevel = [n.userInfo[@"level"] integerValue];
+    [self refreshHUDFromState];
+}
+
+- (void)followComp:(NSNotification *)n {
+    TFTMetaComp *c = n.object;
+    if ([c isKindOfClass:[TFTMetaComp class]]) {
+        [self pickComp:c preset:-1];
+        [self flashStatus:[NSString stringWithFormat:TFTL(@"Đang theo đội: %@", @"Now following: %@"), c.name]];
+    }
+}
+
+- (void)loadGuide {
+    if (!_selectedComp) { _guide = nil; [self refreshHUDFromState]; return; }
+    TFTMetaComp *comp = _selectedComp;
+    _guide = [TFTMetaStore.shared fallbackGuideForComp:comp];
+    [self refreshHUDFromState];
+    [TFTMetaStore.shared loadGuideForComp:comp done:^(TFTCompGuide *g) {
+        if (self->_selectedComp != comp) return;
+        self->_guide = g;
+        [self refreshHUDFromState];
+    }];
+}
+
+- (NSString *)levelBoardLine {
+    if (!_selectedComp || !_guide) return @"";
+    NSInteger L = [self effectiveLevel];
+    NSMutableArray *n = [NSMutableArray array];
+    for (TFTMetaUnit *u in [_guide boardForLevel:L]) [n addObject:u.name];
+    NSString *when = _guide.timing[@(L)];
+    return [NSString stringWithFormat:@"Đội hình nên ra sân ở cấp %ld: %@.%@", (long)L, [n componentsJoinedByString:@", "],
+            when.length ? [NSString stringWithFormat:@" Meta lên cấp %ld ở vòng %@.", (long)L, when] : @""];
+}
+
+- (TFTHUDModel *)buildHUDModel {
+    TFTHUDModel *m = [TFTHUDModel new];
+    NSInteger L = [self effectiveLevel];
+    if (_selectedComp) {
+        m.title = _selectedComp.name;
+        m.tier = _selectedComp.tier;
+        m.units = _guide ? [_guide boardForLevel:L] : _selectedComp.units;
+        NSString *when = _guide.timing[@(L)];
+        m.levelText = when.length ? [NSString stringWithFormat:@"Lv%ld · %@", (long)L, when] : [NSString stringWithFormat:@"Lv%ld", (long)L];
+    } else {
+        m.title = TFTL(@"Chưa chọn đội — bấm nút ✨", @"No comp yet — tap ✨");
+        m.tier = @"";
+        m.units = @[];
+        m.levelText = [NSString stringWithFormat:@"Lv%ld", (long)L];
+    }
+    m.alert = U(_lastAdvice.alert_line);
+    switch (_lastAdvice.action) {
+        case TFT_ECON_ROLL_ALLIN:
+        case TFT_ECON_ROLL_SLOW: m.alertColor = [UIColor colorWithRed:1.0 green:0.58 blue:0.32 alpha:1]; break;
+        case TFT_ECON_LEVEL: m.alertColor = [UIColor colorWithRed:0.47 green:0.73 blue:1.0 alpha:1]; break;
+        default: m.alertColor = [UIColor colorWithRed:0.38 green:0.88 blue:0.56 alpha:1]; break;
+    }
+    if (_lastDecision.length) m.decision = [@"AI: " stringByAppendingString:_lastDecision];
+    NSMutableArray *f = [NSMutableArray array];
+    if (_predictor.rank_name[0]) [f addObject:[NSString stringWithFormat:@"%@ %d LP", U(_predictor.rank_name), _predictor.lp]];
+    if (_parsed.valid) {
+        [f addObject:[NSString stringWithFormat:TFTL(@"Vòng %d-%d · %dv · %d máu", @"Stage %d-%d · %dg · %d HP"),
+                      _parsed.stage_major, _parsed.stage_minor, _parsed.gold, _parsed.hp]];
+        double t4 = tft_predictor_eval_top4(&_predictor, &_parsed);
+        if (t4 > 0) [f addObject:[NSString stringWithFormat:TFTL(@"Top4 ~%.0f%%", @"Top 4 ~%.0f%%"), t4 * 100]];
+    }
+    m.footer = [f componentsJoinedByString:@" · "];
+    return m;
+}
+
+// Màn hình đang hiển thị trên cùng (kể cả khi tab này chưa mở).
+- (UIViewController *)topController {
+    UIWindow *win = self.view.window;
+    if (!win) {
+        for (UIScene *sc in UIApplication.sharedApplication.connectedScenes) {
+            if (![sc isKindOfClass:[UIWindowScene class]]) continue;
+            for (UIWindow *w in ((UIWindowScene *)sc).windows) if (w.isKeyWindow) win = w;
+        }
+    }
+    UIViewController *top = win.rootViewController ?: self;
+    while (top.presentedViewController) top = top.presentedViewController;
+    return top;
+}
+
+- (void)openCoach {
+    if ([self topController] != self.view.window.rootViewController && self.view.window) return;
+    UIViewController *root;
+    if (_selectedComp) {
+        root = [[TFTCompDetailViewController alloc] initWithComp:_selectedComp fontSize:_fontSize level:[self effectiveLevel]];
+    } else {
+        [self openCompPicker];
+        return;
+    }
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:root];
+    [[self topController] presentViewController:nav animated:YES completion:nil];
+}
+
+- (void)runLevelAI:(NSString *)prompt update:(void (^)(NSString *, BOOL))update {
+    if (!_engine || _busy) {
+        update(_engine ? TFTL(@"AI đang bận, thử lại sau vài giây.", @"AI is busy, try again in a few seconds.")
+                       : TFTL(@"Model chưa sẵn sàng. Vào tab “HUD & AI” để tải model.", @"Model not ready. Open the “HUD & AI” tab to load it."), YES);
+        return;
+    }
+    _busy = YES;
+    [self updateAskButton];
+    TFTGenJob *job = [TFTGenJob new];
+    job.raw = [NSMutableString string];
+    job.update = update;
+    NSString *sys = TFTIsEnglish() ? kSystemKnowledgeEN : kSystemKnowledge;
+    tft_engine *engine = _engine;
+    CFTypeRef ctx = CFBridgingRetain(job);
+    dispatch_async(_queue, ^{
+        char err[256] = {0};
+        double tps = 0;
+        int n = tft_engine_generate(engine, sys.UTF8String, prompt.UTF8String, 380, 0.3f, OnJobPiece, (void *)ctx, &tps, err, sizeof err);
+        NSString *errMsg = U(err);
+        TFTGenJob *j = CFBridgingRelease(ctx);
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_busy = NO;
+            [self updateAskButton];
+            NSString *a = StripThink(j.raw);
+            if (n < 0) a = [TFTL(@"Lỗi: ", @"Error: ") stringByAppendingString:errMsg];
+            j.update(a.length ? a : TFTL(@"(AI không trả lời, thử lại.)", @"(No answer, try again.)"), YES);
+        });
+    });
+}
+
+- (void)viewDidAppear:(BOOL)animated {
+    [super viewDidAppear:animated];
+    [self attachBubbleToWindow:self.view.window];
+}
+
+- (void)attachBubbleToWindow:(UIWindow *)w {
+    if (!w) return;
+    if (!_bubble) {
+        _bubble = [TFTFloatingBubble new];
+        __weak typeof(self) weakSelf = self;
+        _bubble.onTap = ^{ [weakSelf openCoach]; };
+    }
+    [_bubble attachToWindow:w];
+}
+
 - (void)updatePiPButton:(BOOL)active {
     UIButtonConfiguration *c = _pipButton.configuration;
-    c.title = active ? @"Tắt HUD nổi" : @"HUD nổi";
+    c.title = active ? TFTL(@"Tắt HUD nổi", @"Close HUD") : TFTL(@"HUD nổi", @"Floating HUD");
     c.image = [UIImage systemImageNamed:active ? @"pip.exit" : @"pip.enter"];
     _pipButton.configuration = c;
     [self applyFontToButton:_pipButton bold:NO];
-    if (active) [self flashStatus:@"Đã bật HUD nổi — giờ chuyển sang game TFT, khung nổi sẽ đi theo."];
+    if (active) [self flashStatus:TFTL(@"Đã bật HUD nổi — giờ chuyển sang game TFT, khung nổi sẽ đi theo.", @"Floating HUD on — switch to TFT, it will stay on top.")];
 }
 
 - (void)togglePiP {
@@ -1087,9 +1309,9 @@ static bool OnPiece(const char *utf8, void *user) {
     [self refreshHUDFromState];
     NSError *err = nil;
     if ([_pip startPiPWithError:&err]) {
-        [self flashStatus:@"Đang bật HUD nổi…"];
+        [self flashStatus:TFTL(@"Đang bật HUD nổi…", @"Starting floating HUD…")];
     } else {
-        [self flashStatus:err.localizedDescription ?: @"Không bật được PiP trên máy này."];
+        [self flashStatus:err.localizedDescription ?: TFTL(@"Không bật được PiP trên máy này.", @"PiP can't start on this device.")];
     }
 }
 
@@ -1098,7 +1320,7 @@ static bool OnPiece(const char *utf8, void *user) {
     tft_predictor_record_round(&_predictor, &_parsed, true);
     [self savePredictorState];
     [self refreshHUDFromState];
-    [self flashStatus:@"Đã ghi: thắng vòng (đã cập nhật Model dự đoán)."];
+    [self flashStatus:TFTL(@"Đã ghi: thắng vòng (đã cập nhật Model dự đoán).", @"Logged: round won (predictor updated).")];
 }
 
 - (void)recordRoundLost {
@@ -1106,57 +1328,57 @@ static bool OnPiece(const char *utf8, void *user) {
     tft_predictor_record_round(&_predictor, &_parsed, false);
     [self savePredictorState];
     [self refreshHUDFromState];
-    [self flashStatus:@"Đã ghi: thua vòng (đã cập nhật Model dự đoán)."];
+    [self flashStatus:TFTL(@"Đã ghi: thua vòng (đã cập nhật Model dự đoán).", @"Logged: round lost (predictor updated).")];
 }
 
 - (void)recordMatchTapped {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Ghi kết quả trận"
-                                                              message:@"Nhập hạng (1–8) và thay đổi LP (vd: +21 hoặc -13) để Model học Top 4."
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:TFTL(@"Ghi kết quả trận", @"Log game result")
+                                                              message:TFTL(@"Nhập hạng (1–8) và thay đổi LP (vd: +21 hoặc -13) để Model học Top 4.", @"Enter placement (1–8) and LP change (e.g. +21 or -13) so the model learns top 4.")
                                                        preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.placeholder = @"Hạng (1 - 8)";
+        tf.placeholder = TFTL(@"Hạng (1 - 8)", @"Placement (1 - 8)");
         tf.keyboardType = UIKeyboardTypeNumberPad;
     }];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.placeholder = @"LP (+/- vd: 21 hoặc -13)";
+        tf.placeholder = TFTL(@"LP (+/- vd: 21 hoặc -13)", @"LP (+/- e.g. 21 or -13)");
         tf.keyboardType = UIKeyboardTypeNumbersAndPunctuation;
     }];
-    [ac addAction:[UIAlertAction actionWithTitle:@"Lưu trận" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) {
+    [ac addAction:[UIAlertAction actionWithTitle:TFTL(@"Lưu trận", @"Save game") style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) {
         (void)act;
         int place = [ac.textFields[0].text intValue];
         int delta = [ac.textFields[1].text intValue];
         if (place < 1 || place > 8) {
-            [self flashStatus:@"Hạng phải từ 1 đến 8."];
+            [self flashStatus:TFTL(@"Hạng phải từ 1 đến 8.", @"Placement must be 1 to 8.")];
             return;
         }
         self->_parsed = tft_parse_state_text(self->_input.text.UTF8String ?: "");
         tft_predictor_record_match(&self->_predictor, &self->_parsed, place, delta);
         [self savePredictorState];
         [self refreshHUDFromState];
-        [self flashStatus:[NSString stringWithFormat:@"Đã lưu #%d (%+d LP) · Model #%d.", place, delta, self->_predictor.model_version]];
+        [self flashStatus:[NSString stringWithFormat:TFTL(@"Đã lưu #%d (%+d LP) · Model #%d.", @"Saved #%d (%+d LP) · Model #%d."), place, delta, self->_predictor.model_version]];
     }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"Đặt Rank / LP" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) {
+    [ac addAction:[UIAlertAction actionWithTitle:TFTL(@"Đặt Rank / LP", @"Set rank / LP") style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) {
         (void)act;
         [self editRankTapped];
     }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    [ac addAction:[UIAlertAction actionWithTitle:TFTL(@"Huỷ", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:ac animated:YES completion:nil];
 }
 
 - (void)editRankTapped {
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"Cập nhật Rank & LP"
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:TFTL(@"Cập nhật Rank & LP", @"Update rank & LP")
                                                               message:nil
                                                        preferredStyle:UIAlertControllerStyleAlert];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.placeholder = @"Rank (vd: Bronze I)";
+        tf.placeholder = TFTL(@"Rank (vd: Bronze I)", @"Rank (e.g. Bronze I)");
         tf.text = [NSString stringWithUTF8String:self->_predictor.rank_name];
     }];
     [ac addTextFieldWithConfigurationHandler:^(UITextField *tf) {
-        tf.placeholder = @"LP hiện tại (vd: 62)";
+        tf.placeholder = TFTL(@"LP hiện tại (vd: 62)", @"Current LP (e.g. 62)");
         tf.text = [NSString stringWithFormat:@"%d", self->_predictor.lp];
         tf.keyboardType = UIKeyboardTypeNumberPad;
     }];
-    [ac addAction:[UIAlertAction actionWithTitle:@"Lưu" style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) {
+    [ac addAction:[UIAlertAction actionWithTitle:TFTL(@"Lưu", @"Save") style:UIAlertActionStyleDefault handler:^(UIAlertAction *act) {
         (void)act;
         NSString *r = [ac.textFields[0].text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
         int lp = [ac.textFields[1].text intValue];
@@ -1164,7 +1386,7 @@ static bool OnPiece(const char *utf8, void *user) {
         [self savePredictorState];
         [self refreshHUDFromState];
     }]];
-    [ac addAction:[UIAlertAction actionWithTitle:@"Huỷ" style:UIAlertActionStyleCancel handler:nil]];
+    [ac addAction:[UIAlertAction actionWithTitle:TFTL(@"Huỷ", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:ac animated:YES completion:nil];
 }
 
@@ -1193,7 +1415,7 @@ static bool OnPiece(const char *utf8, void *user) {
 
 - (void)showInfo {
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"TFT Coach"
-        message:@"Model TFT-Qwen3-0.6B (TFT Set 19, patch 19.1) chạy hoàn toàn trên iPhone, không cần mạng.\n\n• Bấm “HUD nổi (PiP)” để ghim bảng tóm tắt nổi khi chuyển sang TFT.\n• Dùng “Thắng / Thua / Ghi trận” để huấn luyện model online dự đoán Top 4 & thắng vòng và theo dõi LP.\n• Hỗ trợ gắn provider hook dữ liệu game qua tft_hook_bridge.h.\n\nModel: github.com/34306/LLM_TFT (Apache-2.0). Dự án không chính thức, không liên quan Riot Games."
+        message:TFTL(@"Model TFT-Qwen3-0.6B (TFT Set 19, patch 19.1) chạy hoàn toàn trên iPhone, không cần mạng.\n\n• Bấm “HUD nổi (PiP)” để ghim bảng tóm tắt nổi khi chuyển sang TFT.\n• Dùng “Thắng / Thua / Ghi trận” để huấn luyện model online dự đoán Top 4 & thắng vòng và theo dõi LP.\n• Hỗ trợ gắn provider hook dữ liệu game qua tft_hook_bridge.h.\n\nModel: github.com/34306/LLM_TFT (Apache-2.0). Dự án không chính thức, không liên quan Riot Games.", @"The TFT-Qwen3-0.6B model (TFT Set 19, patch 19.1) runs fully on your iPhone, no network needed.\n\n• Tap “Floating HUD” to pin a summary over TFT (Picture in Picture).\n• Tap the ✨ button for the level coach (Lv5–10, augments, items).\n• Use “Won / Lost / Log game” to train the top-4 predictor and track LP.\n\nModel: github.com/34306/LLM_TFT (Apache-2.0). Unofficial project, not affiliated with Riot Games.")
         preferredStyle:UIAlertControllerStyleAlert];
     [ac addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:ac animated:YES completion:nil];
@@ -1209,12 +1431,32 @@ static bool OnPiece(const char *utf8, void *user) {
 
 @implementation AppDelegate
 - (BOOL)application:(UIApplication *)application didFinishLaunchingWithOptions:(NSDictionary *)launchOptions {
+    TFTIsEnglish();
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[CoachViewController new]];
-    nav.navigationBar.prefersLargeTitles = NO;
-    self.window.rootViewController = nav;
+    self.window.overrideUserInterfaceStyle = UIUserInterfaceStyleDark;
+    [self buildUI];
     [self.window makeKeyAndVisible];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(buildUI) name:TFTLanguageChangedNotification object:nil];
     return YES;
+}
+
+// Tab 1: đội hình meta (như lolchess.gg). Tab 2: HUD, kinh tế, hỏi AI.
+- (void)buildUI {
+    for (UIView *v in self.window.subviews.copy) if ([v isKindOfClass:[TFTFloatingBubble class]]) [v removeFromSuperview];
+    CGFloat fs = [NSUserDefaults.standardUserDefaults doubleForKey:@"fontSize"] ?: 21.0;
+    TFTCompListViewController *list = [[TFTCompListViewController alloc] initBrowseWithFontSize:fs];
+    UINavigationController *n1 = [[UINavigationController alloc] initWithRootViewController:list];
+    n1.tabBarItem = [[UITabBarItem alloc] initWithTitle:TFTL(@"Đội hình", @"Comps") image:[UIImage systemImageNamed:@"square.grid.3x3.fill"] tag:0];
+    CoachViewController *coach = [CoachViewController new];
+    UINavigationController *n2 = [[UINavigationController alloc] initWithRootViewController:coach];
+    n2.tabBarItem = [[UITabBarItem alloc] initWithTitle:TFTL(@"HUD & AI", @"HUD & AI") image:[UIImage systemImageNamed:@"brain.head.profile"] tag:1];
+    UITabBarController *tabs = [UITabBarController new];
+    tabs.viewControllers = @[n1, n2];
+    NSDictionary *attrs = @{NSFontAttributeName: [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold]};
+    for (UIViewController *vc in tabs.viewControllers) [vc.tabBarItem setTitleTextAttributes:attrs forState:UIControlStateNormal];
+    self.window.rootViewController = tabs;
+    [coach loadViewIfNeeded];   // nạp model, HUD, PiP, nút nổi ngay từ đầu
+    dispatch_async(dispatch_get_main_queue(), ^{ [coach attachBubbleToWindow:self.window]; });
 }
 @end
 

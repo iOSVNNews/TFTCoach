@@ -1,0 +1,50 @@
+// HUD gọn có ảnh tướng theo cấp, màn hình chi tiết đội (kiểu lolchess.gg), nút nổi.
+#import <UIKit/UIKit.h>
+#import "tft_meta_store.h"
+
+NS_ASSUME_NONNULL_BEGIN
+
+extern NSString *const TFTFollowCompNotification;    // object: TFTMetaComp — người dùng bấm "Theo đội này"
+extern NSString *const TFTLevelChangedNotification;  // userInfo @"level": NSNumber — đổi cấp đang xem
+
+// Do màn hình chính gán: chạy model AI trong máy. update(text, done) gọi trên main thread.
+extern void (^_Nullable TFTGlobalAskAI)(NSString *prompt, void (^update)(NSString *text, BOOL done));
+extern NSInteger TFTGlobalCurrentLevel;     // cấp đang dùng cho HUD
+extern NSString *_Nullable TFTGlobalStateText;  // trạng thái ván ngắn (vòng, vàng, máu) cho AI
+
+// Nội dung HUD.
+@interface TFTHUDModel : NSObject
+@property (nonatomic, copy) NSString *title;
+@property (nonatomic, copy) NSString *tier;
+@property (nonatomic, copy) NSString *levelText;
+@property (nonatomic, copy) NSString *alert;
+@property (nonatomic, strong) UIColor *alertColor;
+@property (nonatomic, copy) NSArray<TFTMetaUnit *> *units;
+@property (nonatomic, copy) NSString *decision;
+@property (nonatomic, copy) NSString *footer;
+@end
+
+// Thẻ HUD vẽ tay (giống hệt khung PiP). Dùng làm nguồn cho Picture-in-Picture.
+@interface TFTLiveHUDView : UIView
+@property (nonatomic, strong) TFTHUDModel *model;
+@property (nonatomic, copy, nullable) void (^onImagesLoaded)(void);
+- (UIImage *)renderImageWithSize:(CGSize)size pip:(BOOL)pip;
+@end
+
+// Màn hình chi tiết đội: tab cấp Lv5–10, đội ra sân, cách đánh, lõi, trang bị, hỏi AI.
+@interface TFTCompDetailViewController : UIViewController
+- (instancetype)initWithComp:(TFTMetaComp *)comp fontSize:(CGFloat)fontSize level:(NSInteger)level;
+@end
+
+// Gợi ý cách đánh theo cấp (luật cố định, không cần AI).
+NSString *TFTLevelTips(TFTMetaComp *comp, TFTCompGuide *guide, NSInteger level);
+// Câu hỏi gửi AI cho một cấp.
+NSString *TFTLevelPrompt(TFTMetaComp *comp, TFTCompGuide *guide, NSInteger level);
+
+// Nút tròn nổi, kéo được, tự bám mép màn hình.
+@interface TFTFloatingBubble : UIView
+@property (nonatomic, copy, nullable) void (^onTap)(void);
+- (void)attachToWindow:(UIWindow *)window;
+@end
+
+NS_ASSUME_NONNULL_END
