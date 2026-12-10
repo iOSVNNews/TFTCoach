@@ -33,6 +33,14 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 + (instancetype)unitFromDictionary:(NSDictionary *)d;
 @end
 
+@interface TFTMetaTrait : NSObject
+@property (nonatomic, copy) NSString *key;
+@property (nonatomic, copy) NSString *name;
+@property (nonatomic, copy) NSString *style;     // bronze / silver / gold / chromatic / unique
+@property (nonatomic) NSInteger count;
+@property (nonatomic, copy) NSString *imageURL;
+@end
+
 @interface TFTMetaComp : NSObject
 @property (nonatomic, copy) NSString *compId;   // "lolchess:<tên>" hoặc "metatft:<cluster>"
 @property (nonatomic, copy) NSString *source;   // "lolchess" / "MetaTFT"
@@ -49,6 +57,7 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 @property (nonatomic, copy) NSArray<TFTMetaUnit *> *units;
 @property (nonatomic, copy) NSArray<NSString *> *augments;
 @property (nonatomic, copy) NSArray<NSString *> *augmentKeys;  // khoá gốc (lolchess)
+@property (nonatomic, copy) NSArray<TFTMetaTrait *> *traits;   // tộc/hệ đang kích hoạt
 
 - (NSString *)carryName;
 - (NSString *)unitsCSV;

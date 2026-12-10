@@ -421,7 +421,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.navigationItem.title = @"TFT Coach";
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
+    self.view.backgroundColor = [UIColor colorWithRed:0.06 green:0.06 blue:0.09 alpha:1];
 
     UIFont *barFont = TFTRoundedFont(17, UIFontWeightBold);
     UIBarButtonItem *info = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"info.circle"] style:UIBarButtonItemStylePlain target:self action:@selector(showInfo)];
