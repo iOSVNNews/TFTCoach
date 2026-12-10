@@ -5,6 +5,9 @@ on:
     branches: [ main, master ]
   workflow_dispatch:
 
+permissions:
+  contents: write
+
 jobs:
   build-ios:
     runs-on: macos-15
@@ -107,3 +110,22 @@ jobs:
             out/ipa/TFTCoach-Lite.ipa
             out/TFTCoachTweak.dylib
             out/ipa/icon-preview.png
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' || github.event_name == 'workflow_dispatch'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          TAG="v1.0.${{ github.run_number }}"
+          SHORT="$(git rev-parse --short HEAD)"
+          MSG="$(git log -1 --pretty=%s)"
+          printf 'TFTCoach build #%s (commit %s)\n\n%s\n\n- TFTCoach-Lite.ipa: app (sideload bằng TrollStore/Sideloadly/ESign)\n- TFTCoachTweak.dylib: tweak để inject vào TFT\n' \
+            "${{ github.run_number }}" "$SHORT" "$MSG" > release-notes.md
+          gh release create "$TAG" \
+            out/ipa/TFTCoach-Lite.ipa \
+            out/TFTCoachTweak.dylib \
+            --repo "${{ github.repository }}" \
+            --target "${{ github.sha }}" \
+            --title "TFTCoach $TAG" \
+            --notes-file release-notes.md \
+            --latest
