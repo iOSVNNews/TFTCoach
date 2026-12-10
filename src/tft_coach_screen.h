@@ -49,6 +49,19 @@ CGSize TFTHexBoardSizeForWidth(CGFloat width);
 // Gợi ý theo meta từ khung nhập (shop, trên sàn, hàng chờ): mua / bán / lên sân / đồ.
 NSArray<NSString *> *TFTMetaAdvice(TFTMetaComp *_Nullable comp, TFTCompGuide *_Nullable guide, NSInteger level, NSString *stateText);
 
+// Đi chợ (băng chuyền): đồ thành phần cần nhất cho đội, kèm số lượng và tướng dùng.
+@interface TFTCarouselPick : NSObject
+@property (nonatomic, strong) TFTMetaItem *component;
+@property (nonatomic) NSInteger count;
+@property (nonatomic, copy) NSString *forUnits;
+@end
+NSArray<TFTCarouselPick *> *TFTCarouselPriority(TFTMetaComp *comp);
+
+// Lộ trình theo vòng: @[@{@"round": @"2-1", @"text": @"…", @"kind": @"augment|level|roll|carousel|tip"}]
+NSArray<NSDictionary<NSString *, NSString *> *> *TFTRoundPlan(TFTMetaComp *comp, TFTCompGuide *_Nullable guide);
+// Mốc kế tiếp (hoặc đang diễn ra) so với vòng hiện tại.
+NSDictionary<NSString *, NSString *> *_Nullable TFTNextRoundStep(TFTMetaComp *comp, TFTCompGuide *_Nullable guide, int stage, int round);
+
 // Gợi ý cách đánh theo cấp (luật cố định, không cần AI).
 NSString *TFTLevelTips(TFTMetaComp *comp, TFTCompGuide *guide, NSInteger level);
 // Câu hỏi gửi AI cho một cấp.

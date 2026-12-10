@@ -35,12 +35,17 @@ static NSString *PrettyKey(NSString *k) {
 
 @implementation TFTMetaItem
 - (NSDictionary *)dictionary {
-    return @{@"k": _key ?: @"", @"n": _name ?: @"", @"i": _imageURL ?: @"", @"t": _tier ?: @"", @"d": _desc ?: @""};
+    NSMutableArray *cp = [NSMutableArray array];
+    for (TFTMetaItem *c in _components) [cp addObject:[c dictionary]];
+    return @{@"k": _key ?: @"", @"n": _name ?: @"", @"i": _imageURL ?: @"", @"t": _tier ?: @"", @"d": _desc ?: @"", @"cp": cp};
 }
 + (instancetype)itemFromDictionary:(NSDictionary *)d {
     TFTMetaItem *it = [TFTMetaItem new];
     it.key = Str(d[@"k"]); it.name = Str(d[@"n"]); it.imageURL = Str(d[@"i"]);
     it.tier = Str(d[@"t"]); it.desc = Str(d[@"d"]);
+    NSMutableArray *cp = [NSMutableArray array];
+    for (id x in Arr(d[@"cp"])) [cp addObject:[TFTMetaItem itemFromDictionary:Dict(x)]];
+    it.components = cp;
     return it;
 }
 @end
@@ -502,6 +507,16 @@ static NSString *PrettyKey(NSString *k) {
                     it.key = Str(ik);
                     it.name = ir.count ? Str(ir[@"name"]) : Str(ik);
                     it.imageURL = Str(ir[@"imageUrl"]);
+                    NSMutableArray *cps = [NSMutableArray array];
+                    for (id ck in Arr(ir[@"compositions"])) {
+                        NSDictionary *cr = Dict(items[Str(ck)]);
+                        TFTMetaItem *ci = [TFTMetaItem new];
+                        ci.key = Str(ck);
+                        ci.name = cr.count ? Str(cr[@"name"]) : PrettyKey(Str(ck));
+                        ci.imageURL = Str(cr[@"imageUrl"]);
+                        [cps addObject:ci];
+                    }
+                    it.components = cps;
                     [its addObject:it];
                 }
                 u.items = its;
@@ -660,6 +675,17 @@ static NSString *PrettyKey(NSString *k) {
                 NSString *nm = Str(Dict(itemRef[ia])[@"name"]);
                 it.name = nm.length ? nm : PrettyKey([ia stringByReplacingOccurrencesOfString:@"DA_" withString:@""]);
                 it.imageURL = img(@"items", ia);
+                NSMutableArray *cps = [NSMutableArray array];
+                for (id ck in Arr(Dict(itemRef[ia])[@"composition"])) {
+                    NSString *ca = Str(ck);
+                    TFTMetaItem *ci = [TFTMetaItem new];
+                    ci.key = ca;
+                    NSString *cn = Str(Dict(itemRef[ca])[@"name"]);
+                    ci.name = cn.length ? cn : PrettyKey([ca stringByReplacingOccurrencesOfString:@"DA_" withString:@""]);
+                    ci.imageURL = img(@"items", ca);
+                    [cps addObject:ci];
+                }
+                it.components = cps;
                 [its addObject:it];
             }
             u.items = its;

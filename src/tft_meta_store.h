@@ -6,12 +6,14 @@ NS_ASSUME_NONNULL_BEGIN
 
 extern NSString *const TFTMetaStoreDidUpdateNotification;
 
+@class TFTMetaItem;
 @interface TFTMetaItem : NSObject   // dùng cho cả trang bị và lõi (augment)
 @property (nonatomic, copy) NSString *key;
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, copy) NSString *imageURL;
 @property (nonatomic, copy) NSString *tier;     // lõi: S/A/B…
 @property (nonatomic, copy) NSString *desc;     // lõi: mô tả ngắn
+@property (nonatomic, copy) NSArray<TFTMetaItem *> *components;  // đồ thành phần (để đi chợ)
 - (NSDictionary *)dictionary;
 + (instancetype)itemFromDictionary:(NSDictionary *)d;
 @end

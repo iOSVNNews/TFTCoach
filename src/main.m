@@ -82,6 +82,7 @@ static UIColor *AccentForIcon(NSString *icon) {
         @"doc.on.doc.fill": [UIColor colorWithRed:0.55 green:0.70 blue:1.00 alpha:1],
         @"curlybraces.square.fill": [UIColor colorWithRed:0.80 green:0.60 blue:1.00 alpha:1],
         @"wand.and.stars": [UIColor colorWithRed:0.72 green:0.56 blue:1.00 alpha:1],
+        @"brain": [UIColor colorWithRed:0.95 green:0.55 blue:0.80 alpha:1],
         @"wand.and.stars.inverse": [UIColor colorWithRed:0.62 green:0.65 blue:0.72 alpha:1],
     };
     return m[icon] ?: [UIColor colorWithRed:0.55 green:0.75 blue:1.0 alpha:1];
@@ -294,6 +295,15 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     BOOL _autoAI;
     BOOL _autoAIRunning;
     UIButton *_autoAIButton;
+    UISegmentedControl *_aiSeg;
+    UIStackView *_autoBox;
+    UILabel *_autoInfo;
+    UITextView *_autoAnswer;
+    UILabel *_inputLabel;
+    NSLayoutConstraint *_inputHeight;
+    UIStackView *_manualResult;
+    UIButton *_thinkButton;
+    NSString *_autoFullAnswer;
     NSString *_lastAlertKey;
     double _lastElapsedSecs;
     uint64_t _lastHookSeq;
@@ -483,10 +493,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     _alertButton = [self gridButton:(_alertsEnabled ? TFTL(@"Báo: Bật", @"Alerts: On") : TFTL(@"Báo: Tắt", @"Alerts: Off"))
                                icon:(_alertsEnabled ? @"bell.badge.fill" : @"bell.slash.fill")
                              action:@selector(toggleAlerts)];
-    _autoAIButton = [self gridButton:(_autoAI ? TFTL(@"AI tự động", @"Auto AI") : TFTL(@"AI: Tắt", @"AI: Off"))
-                                icon:(_autoAI ? @"wand.and.stars" : @"wand.and.stars.inverse")
-                              action:@selector(toggleAutoAI)];
-    [_stack addArrangedSubview:[self rowOf:@[_pipButton, _alertButton, _autoAIButton]]];
+    [_stack addArrangedSubview:[self rowOf:@[_pipButton, _alertButton]]];
     [_stack addArrangedSubview:[self rowOf:@[
         [self gridButton:TFTL(@"Thắng", @"Won") icon:@"checkmark.seal.fill" action:@selector(recordRoundWon)],
         [self gridButton:TFTL(@"Thua", @"Lost") icon:@"xmark.octagon.fill" action:@selector(recordRoundLost)],
@@ -511,7 +518,32 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     [_stack addArrangedSubview:_metaInfoLabel];
     [_stack setCustomSpacing:18 afterView:_metaInfoLabel];
 
-    // Mode menu
+    // ===== Hỏi AI: 2 chế độ Tự động / Nhập thủ công =====
+    UILabel *aiTitle = [self sectionLabel:TFTL(@"🤖 Hỏi AI", @"🤖 Ask AI")];
+    [_stack addArrangedSubview:aiTitle];
+    _aiSeg = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Tự động", @"Automatic"), TFTL(@"Nhập thủ công", @"Manual")]];
+    _aiSeg.selectedSegmentIndex = _autoAI ? 0 : 1;
+    [_aiSeg.heightAnchor constraintEqualToConstant:44].active = YES;
+    [_aiSeg addTarget:self action:@selector(aiModeChanged) forControlEvents:UIControlEventValueChanged];
+    [_stack addArrangedSubview:_aiSeg];
+
+    // Tự động: AI tự hỏi theo đội + cấp + ván, hiện câu trả lời mới nhất.
+    _autoBox = [UIStackView new];
+    _autoBox.axis = UILayoutConstraintAxisVertical;
+    _autoBox.spacing = 10;
+    _autoInfo = [self sectionLabel:@""];
+    _autoInfo.textColor = UIColor.secondaryLabelColor;
+    [_autoBox addArrangedSubview:_autoInfo];
+    _autoAnswer = [self textBox:NO];
+    _autoAnswer.textColor = [UIColor colorWithRed:0.62 green:0.86 blue:1.0 alpha:1];
+    [_autoBox addArrangedSubview:_autoAnswer];
+    [_autoBox addArrangedSubview:[self rowOf:@[
+        [self smallButton:TFTL(@"Hỏi lại ngay", @"Ask now") icon:@"wand.and.stars" action:@selector(askAutoNow)],
+        [self smallButton:TFTL(@"Chép", @"Copy") icon:@"doc.on.doc.fill" action:@selector(copyAutoAnswer)],
+    ]]];
+    [_stack addArrangedSubview:_autoBox];
+
+    // Nhập thủ công: chọn chế độ, sửa ván, bấm hỏi.
     UIButtonConfiguration *mc = [UIButtonConfiguration grayButtonConfiguration];
     mc.imagePadding = 8;
     mc.cornerStyle = UIButtonConfigurationCornerStyleLarge;
@@ -521,11 +553,13 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     [_scalable addObject:_modeButton];
     [_stack addArrangedSubview:_modeButton];
 
-    [_stack addArrangedSubview:[self sectionLabel:TFTL(@"Trạng thái ván (sửa theo ván của bạn):", @"Game state (edit to match your game, Vietnamese template):")]];
-
+    _inputLabel = [self sectionLabel:@""];
+    _inputLabel.textColor = UIColor.secondaryLabelColor;
+    [_stack addArrangedSubview:_inputLabel];
     _input = [self textBox:YES];
     _input.delegate = self;
-    [_input.heightAnchor constraintEqualToConstant:280].active = YES;
+    _inputHeight = [_input.heightAnchor constraintEqualToConstant:200];
+    _inputHeight.active = YES;
     UIToolbar *bar = [[UIToolbar alloc] initWithFrame:CGRectMake(0, 0, 320, 44)];
     UIBarButtonItem *done = [[UIBarButtonItem alloc] initWithTitle:TFTL(@"Xong", @"Done") style:UIBarButtonItemStyleDone target:self action:@selector(hideKeyboard)];
     [done setTitleTextAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:20 weight:UIFontWeightSemibold]} forState:UIControlStateNormal];
@@ -533,16 +567,11 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     [bar sizeToFit];
     _input.inputAccessoryView = bar;
     [_stack addArrangedSubview:_input];
-
-    UIStackView *tools = [[UIStackView alloc] initWithArrangedSubviews:@[
+    [_stack addArrangedSubview:[self rowOf:@[
         [self smallButton:TFTL(@"Mẫu", @"Template") icon:@"doc.text.fill" action:@selector(resetTemplate)],
         [self smallButton:TFTL(@"Dán", @"Paste") icon:@"doc.on.clipboard.fill" action:@selector(pasteInput)],
         [self smallButton:TFTL(@"Xoá", @"Clear") icon:@"trash.fill" action:@selector(clearInput)],
-    ]];
-    tools.axis = UILayoutConstraintAxisHorizontal;
-    tools.distribution = UIStackViewDistributionFillEqually;
-    tools.spacing = 8;
-    [_stack addArrangedSubview:tools];
+    ]]];
 
     UIButtonConfiguration *ac = [UIButtonConfiguration filledButtonConfiguration];
     ac.cornerStyle = UIButtonConfigurationCornerStyleLarge;
@@ -553,33 +582,36 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     [_scalable addObject:_askButton];
     [_stack addArrangedSubview:_askButton];
 
+    _manualResult = [UIStackView new];
+    _manualResult.axis = UILayoutConstraintAxisVertical;
+    _manualResult.spacing = 10;
     _resultTitle = [self sectionLabel:TFTL(@"Kết quả", @"Result")];
-    [_stack addArrangedSubview:_resultTitle];
+    [_manualResult addArrangedSubview:_resultTitle];
     _answer = [self textBox:NO];
     _answer.text = TFTL(@"Bấm “HỎI MODEL” để nhận gợi ý.", @"Tap “ASK MODEL” for advice.");
-    [_stack addArrangedSubview:_answer];
-
-    UIStackView *copyRow = [[UIStackView alloc] initWithArrangedSubviews:@[
-        [self smallButton:TFTL(@"Chép kết quả", @"Copy result") icon:@"doc.on.doc.fill" action:@selector(copyAnswer)],
-        [self smallButton:TFTL(@"Chép bản gốc", @"Copy raw") icon:@"curlybraces.square.fill" action:@selector(copyRaw)],
-    ]];
-    copyRow.axis = UILayoutConstraintAxisHorizontal;
-    copyRow.distribution = UIStackViewDistributionFillEqually;
-    copyRow.spacing = 8;
-    [_stack addArrangedSubview:copyRow];
-
+    [_manualResult addArrangedSubview:_answer];
+    _thinkButton = [self smallButton:TFTL(@"Xem AI suy nghĩ", @"Show reasoning") icon:@"brain" action:@selector(toggleThink)];
+    [_manualResult addArrangedSubview:[self rowOf:@[
+        [self smallButton:TFTL(@"Chép", @"Copy") icon:@"doc.on.doc.fill" action:@selector(copyAnswer)],
+        [self smallButton:@"JSON" icon:@"curlybraces.square.fill" action:@selector(copyRaw)],
+        _thinkButton,
+    ]]];
     _thinkTitle = [self sectionLabel:TFTL(@"Model suy nghĩ:", @"Model reasoning:")];
     _thinkTitle.textColor = UIColor.secondaryLabelColor;
-    [_stack addArrangedSubview:_thinkTitle];
+    _thinkTitle.hidden = YES;
+    [_manualResult addArrangedSubview:_thinkTitle];
     _think = [self textBox:NO];
     _think.textColor = UIColor.secondaryLabelColor;
-    [_stack addArrangedSubview:_think];
+    _think.hidden = YES;
+    [_manualResult addArrangedSubview:_think];
+    [_stack addArrangedSubview:_manualResult];
 
     _speedLabel = [self sectionLabel:@""];
     _speedLabel.textColor = UIColor.tertiaryLabelColor;
     [_stack addArrangedSubview:_speedLabel];
 
     [self showSelectedComp];
+    [self applyAIMode];
     [self rebuildModeMenu];
     [self loadInputForMode];
     [self applyFonts];
@@ -1210,6 +1242,7 @@ static bool OnPiece(const char *utf8, void *user) {
     _hudPreview.model = [self buildHUDModel];
     [_pip refreshFrame];
     [self scheduleAutoAI];
+    if (!_autoAIRunning) [self updateAutoBox];
     [self maybeDispatchRealTimeAlert];
 }
 
@@ -1293,6 +1326,13 @@ static bool OnPiece(const char *utf8, void *user) {
     NSMutableArray *shortAdv = [NSMutableArray array];
     for (NSString *a in adv) if (![a hasPrefix:@"ℹ️"] && ![a hasPrefix:@"🎒"]) [shortAdv addObject:a];
     if (!shortAdv.count && adv.count) [shortAdv addObject:adv.lastObject];
+    if (_selectedComp && _parsed.valid) {
+        NSDictionary *step = TFTNextRoundStep(_selectedComp, _guide, _parsed.stage_major, _parsed.stage_minor);
+        if (step) {
+            NSString *icon = [step[@"kind"] isEqualToString:@"carousel"] ? @"🎠" : ([step[@"kind"] isEqualToString:@"augment"] ? @"✨" : @"⏭");
+            [shortAdv insertObject:[NSString stringWithFormat:@"%@ %@: %@", icon, step[@"round"], step[@"text"]] atIndex:0];
+        }
+    }
     m.metaLine = [shortAdv componentsJoinedByString:@" · "];
     NSMutableArray *f = [NSMutableArray array];
     if (_predictor.rank_name[0]) [f addObject:[NSString stringWithFormat:@"%@ %d LP", U(_predictor.rank_name), _predictor.lp]];
@@ -1387,22 +1427,63 @@ static bool OnPiece(const char *utf8, void *user) {
     return [res stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
 }
 
-- (void)toggleAutoAI {
-    _autoAI = !_autoAI;
+- (void)aiModeChanged {
+    _autoAI = (_aiSeg.selectedSegmentIndex == 0);
     [NSUserDefaults.standardUserDefaults setBool:_autoAI forKey:@"autoAI"];
-    UIButtonConfiguration *c = _autoAIButton.configuration;
-    c.title = _autoAI ? TFTL(@"AI tự động", @"Auto AI") : TFTL(@"AI: Tắt", @"AI: Off");
-    c.image = [UIImage systemImageNamed:_autoAI ? @"wand.and.stars" : @"wand.and.stars.inverse"];
-    _autoAIButton.configuration = c;
-    [self applyFontToButton:_autoAIButton bold:NO];
     _lastAIKey = nil;
+    [self applyAIMode];
     if (_autoAI) {
         [self flashStatus:TFTL(@"AI sẽ tự hướng dẫn mỗi khi bạn đổi cấp, đổi đội hoặc sửa ván.", @"AI will guide you whenever you change level, comp or game state.")];
         [self scheduleAutoAI];
     } else {
         [_autoAITimer invalidate];
-        [self flashStatus:TFTL(@"Đã tắt AI tự động.", @"Auto AI off.")];
     }
+}
+
+// Ẩn/hiện các phần theo chế độ để màn hình gọn.
+- (void)applyAIMode {
+    BOOL autoMode = _autoAI;
+    _autoBox.hidden = !autoMode;
+    _modeButton.hidden = autoMode;
+    _askButton.hidden = autoMode;
+    _manualResult.hidden = autoMode;
+    _inputHeight.constant = autoMode ? 120 : 200;
+    _inputLabel.text = autoMode ? TFTL(@"Ván hiện tại (tuỳ chọn — giúp AI và gợi ý mua/bán chính xác hơn):", @"Current game (optional — makes AI and buy/sell tips more accurate):")
+                                : TFTL(@"Trạng thái ván (sửa theo ván của bạn):", @"Game state (edit to match your game):");
+    [self updateAutoBox];
+}
+
+- (void)updateAutoBox {
+    NSString *comp = _selectedComp.name ?: TFTL(@"chưa chọn đội", @"no comp selected");
+    _autoInfo.text = [NSString stringWithFormat:TFTL(@"AI tự hỏi theo: %@ · Lv%ld. Tự chạy lại 3 giây sau mỗi lần bạn đổi cấp, đổi đội hoặc sửa ván.",
+                                                    @"AI asks about: %@ · Lv%ld. Re-runs 3 seconds after you change level, comp or game state."),
+                      comp, (long)[self effectiveLevel]];
+    if (_autoAIRunning) _autoAnswer.text = TFTL(@"Đang nghĩ…", @"Thinking…");
+    else if (_autoFullAnswer.length) _autoAnswer.text = _autoFullAnswer;
+    else if (!_engine) _autoAnswer.text = TFTL(@"Đang chờ model AI sẵn sàng…", @"Waiting for the AI model…");
+    else if (!_selectedComp) _autoAnswer.text = TFTL(@"Chọn một đội hình (nút ✨ hoặc tab Đội hình) để AI bắt đầu hướng dẫn.", @"Pick a comp (✨ button or Comps tab) so AI can start guiding.");
+    else _autoAnswer.text = TFTL(@"AI sẽ trả lời ở đây.", @"AI answers will appear here.");
+}
+
+- (void)askAutoNow {
+    _lastAIKey = nil;
+    [_autoAITimer invalidate];
+    [self runAutoAI];
+}
+
+- (void)copyAutoAnswer {
+    UIPasteboard.generalPasteboard.string = _autoAnswer.text ?: @"";
+    [self flashStatus:TFTL(@"Đã chép câu trả lời.", @"Answer copied.")];
+}
+
+- (void)toggleThink {
+    BOOL show = _think.hidden;
+    _think.hidden = !show;
+    _thinkTitle.hidden = !show;
+    UIButtonConfiguration *c = _thinkButton.configuration;
+    c.title = show ? TFTL(@"Ẩn suy nghĩ", @"Hide reasoning") : TFTL(@"Xem AI suy nghĩ", @"Show reasoning");
+    _thinkButton.configuration = c;
+    [self applyFontToButton:_thinkButton bold:NO];
 }
 
 - (NSString *)autoAIKey {
@@ -1440,9 +1521,12 @@ static bool OnPiece(const char *utf8, void *user) {
                              @"\nAnswer in at most 2 short sentences, only what to do right now. /no_think")];
     _autoAIRunning = YES;
     _hudPreview.model = [self buildHUDModel];
+    [self updateAutoBox];
     [self runLevelAI:prompt update:^(NSString *text, BOOL done) {
-        if (!done) return;
+        if (!done) { self->_autoAnswer.text = text; return; }
         self->_autoAIRunning = NO;
+        if (text.length) self->_autoFullAnswer = text;
+        [self updateAutoBox];
         self->_hudPreview.model = [self buildHUDModel];
         [self->_pip refreshFrame];
     }];

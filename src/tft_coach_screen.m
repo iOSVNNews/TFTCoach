@@ -26,6 +26,8 @@ static NSArray<TFTMetaUnit *> *Carries(TFTMetaComp *comp) {
     return c;
 }
 
+static NSString *CarouselText(TFTMetaComp *comp, NSUInteger maxN);
+
 static NSString *ItemNames(TFTMetaUnit *u) {
     NSMutableArray *n = [NSMutableArray array];
     for (TFTMetaItem *i in u.items) [n addObject:i.name];
@@ -114,6 +116,8 @@ NSString *TFTLevelPrompt(TFTMetaComp *comp, TFTCompGuide *guide, NSInteger L) {
         for (NSUInteger i = 0; i < MIN(guide.augments.count, 5); i++) [a addObject:guide.augments[i].name];
         [p appendFormat:@"Lõi gợi ý: %@.\n", [a componentsJoinedByString:@", "]];
     }
+    NSString *cz = CarouselText(comp, 4);
+    if (cz.length) [p appendFormat:@"Đi chợ ưu tiên đồ thành phần: %@.\n", cz];
     NSArray *adv = TFTMetaAdvice(comp, guide, L, TFTGlobalInputText ?: @"");
     if (adv.count) [p appendFormat:@"Gợi ý theo meta: %@\n", [adv componentsJoinedByString:@"; "]];
     [p appendString:TFTL(@"Chỉ đề xuất tướng thuộc đội meta trên. Hướng dẫn ngắn gọn cách đánh ở cấp này: giữ vàng hay roll, ưu tiên mua tướng nào, ghép đồ cho ai, xếp ai hàng trước.",
@@ -121,6 +125,115 @@ NSString *TFTLevelPrompt(TFTMetaComp *comp, TFTCompGuide *guide, NSInteger L) {
     return p;
 }
 
+
+
+#pragma mark - Carousel & round plan
+
+@implementation TFTCarouselPick
+@end
+
+NSArray<TFTCarouselPick *> *TFTCarouselPriority(TFTMetaComp *comp) {
+    NSMutableDictionary<NSString *, TFTCarouselPick *> *m = [NSMutableDictionary dictionary];
+    NSMutableDictionary<NSString *, NSMutableOrderedSet *> *who = [NSMutableDictionary dictionary];
+    NSArray *carries = Carries(comp);
+    for (TFTMetaUnit *u in comp.units) {
+        NSInteger weight = (u == carries.firstObject) ? 3 : ([carries containsObject:u] ? 2 : 1);
+        for (TFTMetaItem *it in u.items) {
+            for (TFTMetaItem *c in it.components) {
+                NSString *k = c.key.lowercaseString;
+                if (!k.length) continue;
+                TFTCarouselPick *p = m[k];
+                if (!p) { p = [TFTCarouselPick new]; p.component = c; m[k] = p; who[k] = [NSMutableOrderedSet orderedSet]; }
+                p.count += weight;
+                [who[k] addObject:u.name];
+            }
+        }
+    }
+    for (NSString *k in m) m[k].forUnits = [who[k].array componentsJoinedByString:@", "];
+    // count hiển thị = số món thực cần (không trọng số)
+    NSArray *sorted = [m.allValues sortedArrayUsingComparator:^NSComparisonResult(TFTCarouselPick *a, TFTCarouselPick *b) {
+        return a.count > b.count ? NSOrderedAscending : (a.count < b.count ? NSOrderedDescending : NSOrderedSame);
+    }];
+    for (TFTCarouselPick *p in sorted) {
+        NSInteger real = 0;
+        for (TFTMetaUnit *u in comp.units) for (TFTMetaItem *it in u.items) for (TFTMetaItem *c in it.components)
+            if ([c.key.lowercaseString isEqualToString:p.component.key.lowercaseString]) real++;
+        p.count = real;
+    }
+    return sorted;
+}
+
+static NSString *CarouselText(TFTMetaComp *comp, NSUInteger maxN) {
+    NSArray *picks = TFTCarouselPriority(comp);
+    NSMutableArray *n = [NSMutableArray array];
+    for (NSUInteger i = 0; i < MIN(maxN, picks.count); i++) {
+        TFTCarouselPick *p = picks[i];
+        [n addObject:p.count > 1 ? [NSString stringWithFormat:@"%@ ×%ld", p.component.name, (long)p.count] : p.component.name];
+    }
+    return [n componentsJoinedByString:@", "];
+}
+
+static NSInteger RoundNum(NSString *r) {
+    NSArray *p = [r componentsSeparatedByString:@"-"];
+    return p.count == 2 ? [p[0] integerValue] * 10 + [p[1] integerValue] : 0;
+}
+
+NSArray<NSDictionary<NSString *, NSString *> *> *TFTRoundPlan(TFTMetaComp *comp, TFTCompGuide *guide) {
+    NSMutableArray *rows = [NSMutableArray array];
+    void (^add)(NSString *, NSString *, NSString *) = ^(NSString *r, NSString *kind, NSString *text) {
+        [rows addObject:@{@"round": r, @"kind": kind, @"text": text}];
+    };
+    NSInteger R = guide.rollLevel ?: 8;
+    BOOL reroll = R <= 7;
+    TFTMetaUnit *carry = Carries(comp).firstObject;
+    NSString *carouselTop = CarouselText(comp, 3);
+    NSArray *augs = guide.augments ?: @[];
+    NSString *augText = @"";
+    if (augs.count) {
+        NSMutableArray *a = [NSMutableArray array];
+        for (NSUInteger i = 0; i < MIN((NSUInteger)3, augs.count); i++) [a addObject:((TFTMetaItem *)augs[i]).name];
+        augText = [a componentsJoinedByString:@", "];
+    }
+
+    add(@"1-1", @"carousel", [NSString stringWithFormat:TFTL(@"Đi chợ đầu: lấy tướng cầm %@.", @"First carousel: take a unit holding %@."), carouselTop.length ? carouselTop : TFTL(@"đồ thành phần cho carry", @"a carry component")]);
+    add(@"1-4", @"tip", TFTL(@"Giữ tướng 2 sao rẻ, mua tướng của đội nếu ra shop. Chưa roll.", @"Keep cheap pairs, buy comp units you see. Don't roll."));
+    add(@"2-1", @"augment", augText.length ? [NSString stringWithFormat:TFTL(@"Chọn lõi 1 — ưu tiên: %@.", @"Augment 1 — prefer: %@."), augText]
+                                            : TFTL(@"Chọn lõi 1: ưu tiên lõi kinh tế hoặc đồ.", @"Augment 1: take econ or item augments."));
+    for (NSNumber *L in @[@5, @6, @7, @8, @9]) {
+        NSString *t = guide.timing[L];
+        if (!t.length) continue;
+        NSInteger lv = L.integerValue;
+        NSString *text;
+        if (lv == R) {
+            text = reroll ? [NSString stringWithFormat:TFTL(@"Lên Lv%ld → bắt đầu SLOW ROLL phần vàng trên 50 tìm 3★.", @"Hit Lv%ld → start SLOW ROLLING above 50 gold for 3★."), (long)lv]
+                          : [NSString stringWithFormat:TFTL(@"Lên Lv%ld → ROLL xuống ~20-30 vàng tìm %@ 2★.", @"Hit Lv%ld → ROLL down to ~20-30 gold for 2★ %@."), (long)lv, carry.name ?: @"carry"];
+            add(t, @"roll", text);
+        } else if (lv < R) {
+            text = [NSString stringWithFormat:TFTL(@"Lên Lv%ld, giữ vàng lấy lãi, ghép đồ cho %@.", @"Go Lv%ld, save for interest, slam items for %@."), (long)lv, carry.name ?: @"carry"];
+            add(t, @"level", text);
+        } else {
+            text = [NSString stringWithFormat:TFTL(@"Lên Lv%ld khi đủ vàng, thêm tướng giá cao, nâng tuyến trước.", @"Go Lv%ld when gold allows, add high-cost units, upgrade frontline."), (long)lv];
+            add(t, @"level", text);
+        }
+    }
+    add(@"2-4", @"carousel", [NSString stringWithFormat:TFTL(@"Đi chợ: ưu tiên %@.", @"Carousel: prioritise %@."), carouselTop]);
+    add(@"3-2", @"augment", TFTL(@"Chọn lõi 2 — ưu tiên lõi tăng sức mạnh cho carry/tộc của đội.", @"Augment 2 — take power for your carry/trait."));
+    add(@"3-4", @"carousel", [NSString stringWithFormat:TFTL(@"Đi chợ: ưu tiên %@ (lấy món còn thiếu để hoàn thiện đồ %@).", @"Carousel: prioritise %@ (finish %@'s items)."), carouselTop, carry.name ?: @"carry"]);
+    add(@"4-2", @"augment", TFTL(@"Chọn lõi 3 — lõi giúp chốt đội hình hoặc tăng sức mạnh cuối trận.", @"Augment 3 — something that caps your board or late-game power."));
+    add(@"4-4", @"carousel", TFTL(@"Đi chợ: lấy món còn thiếu cho carry, hoặc Thắt Lưng / Áo Choàng cho tank.", @"Carousel: grab the carry's missing piece, or Belt/Cloak for tanks."));
+    add(@"5-4", @"carousel", TFTL(@"Đi chợ: món giúp hoàn thiện đồ cuối hoặc Xẻng/Ấn nếu có.", @"Carousel: finish last items or grab a Spatula/emblem."));
+    [rows sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+        NSInteger x = RoundNum(a[@"round"]), y = RoundNum(b[@"round"]);
+        return x < y ? NSOrderedAscending : (x > y ? NSOrderedDescending : NSOrderedSame);
+    }];
+    return rows;
+}
+
+NSDictionary<NSString *, NSString *> *TFTNextRoundStep(TFTMetaComp *comp, TFTCompGuide *guide, int stage, int round) {
+    NSInteger now = stage * 10 + round;
+    for (NSDictionary *r in TFTRoundPlan(comp, guide)) if (RoundNum(r[@"round"]) >= now) return r;
+    return nil;
+}
 
 #pragma mark - Hex board
 
@@ -472,6 +585,8 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     UILabel *_aiText;
     UIStackView *_augBox;
     UIStackView *_itemBox;
+    UIStackView *_roundBox;
+    UIStackView *_carouselBox;
     UILabel *_noteLabel;
     BOOL _aiBusy;
 }
@@ -594,6 +709,18 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     _aiText = [self label:MAX(14, _fs - 3) weight:UIFontWeightMedium color:UIColor.systemBlueColor];
     [_stack addArrangedSubview:_aiText];
 
+    [_stack addArrangedSubview:[self section:TFTL(@"Lộ trình theo vòng", @"Round-by-round plan") icon:@"timeline.selection" color:[UIColor colorWithRed:0.4 green:0.85 blue:1 alpha:1]]];
+    _roundBox = [UIStackView new];
+    _roundBox.axis = UILayoutConstraintAxisVertical;
+    _roundBox.spacing = 8;
+    [_stack addArrangedSubview:_roundBox];
+
+    [_stack addArrangedSubview:[self section:TFTL(@"Đi chợ: ưu tiên đồ", @"Carousel priority") icon:@"arrow.triangle.2.circlepath" color:[UIColor colorWithRed:1 green:0.7 blue:0.35 alpha:1]]];
+    _carouselBox = [UIStackView new];
+    _carouselBox.axis = UILayoutConstraintAxisVertical;
+    _carouselBox.spacing = 8;
+    [_stack addArrangedSubview:_carouselBox];
+
     [_stack addArrangedSubview:[self section:TFTL(@"Lõi gợi ý", @"Recommended augments") icon:@"sparkles" color:[UIColor colorWithRed:0.7 green:0.55 blue:1 alpha:1]]];
     _augBox = [UIStackView new];
     _augBox.axis = UILayoutConstraintAxisVertical;
@@ -661,6 +788,63 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     };
     _aiButton.configuration = c;
     [self buildAugments];
+    [self buildRounds];
+}
+
+- (void)buildRounds {
+    for (UIView *v in _roundBox.arrangedSubviews) { [_roundBox removeArrangedSubview:v]; [v removeFromSuperview]; }
+    NSDictionary *colors = @{@"carousel": [UIColor colorWithRed:1 green:0.7 blue:0.35 alpha:1],
+                             @"augment": [UIColor colorWithRed:0.72 green:0.56 blue:1 alpha:1],
+                             @"roll": [UIColor colorWithRed:1 green:0.42 blue:0.35 alpha:1],
+                             @"level": [UIColor colorWithRed:0.4 green:0.75 blue:1 alpha:1],
+                             @"tip": [UIColor colorWithWhite:0.7 alpha:1]};
+    for (NSDictionary *r in TFTRoundPlan(_comp, _guide)) {
+        UILabel *badge = [self label:MAX(14, _fs - 4) weight:UIFontWeightHeavy color:UIColor.blackColor];
+        badge.text = r[@"round"];
+        badge.textAlignment = NSTextAlignmentCenter;
+        badge.backgroundColor = colors[r[@"kind"]] ?: UIColor.systemGrayColor;
+        badge.layer.cornerRadius = 8;
+        badge.clipsToBounds = YES;
+        [badge.widthAnchor constraintEqualToConstant:52].active = YES;
+        [badge.heightAnchor constraintEqualToConstant:30].active = YES;
+        [badge setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+        UILabel *txt = [self label:MAX(14, _fs - 4) weight:UIFontWeightMedium color:UIColor.labelColor];
+        txt.text = r[@"text"];
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[badge, txt]];
+        row.spacing = 10;
+        row.alignment = UIStackViewAlignmentTop;
+        [_roundBox addArrangedSubview:row];
+    }
+    for (UIView *v in _carouselBox.arrangedSubviews) { [_carouselBox removeArrangedSubview:v]; [v removeFromSuperview]; }
+    NSArray *picks = TFTCarouselPriority(_comp);
+    if (!picks.count) {
+        UILabel *l = [self label:MAX(14, _fs - 4) weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
+        l.text = TFTL(@"Chưa có dữ liệu đồ thành phần — bấm Cập nhật meta.", @"No component data yet — tap Update meta.");
+        [_carouselBox addArrangedSubview:l];
+    }
+    for (NSUInteger i = 0; i < MIN((NSUInteger)6, picks.count); i++) {
+        TFTCarouselPick *p = picks[i];
+        UIImageView *iv = [UIImageView new];
+        iv.layer.cornerRadius = 8;
+        iv.layer.cornerCurve = kCACornerCurveContinuous;
+        iv.clipsToBounds = YES;
+        iv.backgroundColor = [UIColor colorWithWhite:0.15 alpha:1];
+        [iv.widthAnchor constraintEqualToConstant:44].active = YES;
+        [iv.heightAnchor constraintEqualToConstant:44].active = YES;
+        [TFTImageLoader loadURL:p.component.imageURL into:iv];
+        UILabel *name = [self label:MAX(15, _fs - 3) weight:UIFontWeightBold color:UIColor.labelColor];
+        name.text = [NSString stringWithFormat:@"%lu. %@%@", (unsigned long)i + 1, p.component.name,
+                     p.count > 1 ? [NSString stringWithFormat:@"  ×%ld", (long)p.count] : @""];
+        UILabel *forL = [self label:MAX(12, _fs - 6) weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
+        forL.text = [NSString stringWithFormat:TFTL(@"Cho: %@", @"For: %@"), p.forUnits];
+        UIStackView *col = [[UIStackView alloc] initWithArrangedSubviews:@[name, forL]];
+        col.axis = UILayoutConstraintAxisVertical;
+        col.spacing = 2;
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[iv, col]];
+        row.spacing = 10;
+        row.alignment = UIStackViewAlignmentCenter;
+        [_carouselBox addArrangedSubview:row];
+    }
 }
 
 - (void)buildAugments {

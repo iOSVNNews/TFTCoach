@@ -37,6 +37,8 @@ App có 2 tab ở dưới cùng và 1 **nút tròn nổi ✨**:
 - **Gợi ý theo meta (từ ván của bạn)**: đọc Shop / Trên sàn / Hàng chờ trong khung nhập ở tab HUD & AI rồi ghi rõ **Mua** gì, **Bán** tướng ngoài đội nào, **Đưa lên sân** ai, **còn thiếu** ai cho cấp này, **dồn đồ** cho carry nào.
 - **Cách đánh ở cấp này**: giữ vàng hay roll, ghép đồ cho ai, ai đứng hàng trước.
 - **Hỏi AI cách đánh LvX**: model trong máy trả lời theo đúng đội và cấp đang xem.
+- **Lộ trình theo vòng**: 1-1 đi chợ, 2-1 / 3-2 / 4-2 chọn lõi, vòng lên từng cấp, vòng bắt đầu roll 🔥, các lần đi chợ 2-4 / 3-4 / 4-4 / 5-4 — mỗi mốc có việc cần làm. HUD hiện **mốc kế tiếp** so với vòng bạn đang chơi.
+- **Đi chợ: ưu tiên đồ** – tách đồ của carry/tank ra đồ thành phần, xếp theo mức cần (vd *Kiếm B.F. ×3*, *Găng Đấu Tập ×2*), có icon và ghi rõ dành cho tướng nào. Tới vòng đi chợ HUD tự nhắc 🎠.
 - **Lõi gợi ý** có icon, tier (S/A/B) và mô tả; **Trang bị chủ lực** có icon từng món.
 - Nút **Theo đội này** để HUD, cảnh báo và AI dùng đội này.
 
@@ -50,7 +52,8 @@ Dữ liệu theo cấp lấy từ MetaTFT (thống kê trận thật). Đội c�
 | **Thẻ HUD** (khung tối) | Gọn: tên đội, cấp + vòng lên cấp, lời khuyên vàng/roll, **bàn cờ lục giác có tướng đúng ô** kèm trang bị, dòng **gợi ý theo meta** (mua/bán/lên sân), quyết định AI, rank/vàng/máu. Chạm để mở trang theo cấp. |
 | **Khung kinh tế** (xanh/cam) | Lời khuyên giữ vàng / lên cấp / roll theo đội đang theo. |
 | **HUD nổi** | Bật khung nổi (Hình trong hình) để xem khi đang chơi game. |
-| **AI tự động** | Bật thì AI tự viết 1–2 câu hướng dẫn lên HUD và khung nổi mỗi khi bạn đổi cấp, đổi đội hoặc sửa trạng thái ván (chờ 3 giây sau lần sửa cuối). Câu trả lời của nút “Hỏi AI cách đánh LvX” cũng hiện lên HUD. Bấm lần nữa để tắt. |
+| **🤖 Hỏi AI – Tự động** | AI tự hỏi theo đội đang theo + cấp + ván, chạy lại 3 giây sau mỗi lần bạn đổi cấp, đổi đội hoặc sửa ván. Câu trả lời đầy đủ hiện ngay dưới, câu ngắn hiện lên HUD và khung nổi. Nút **Hỏi lại ngay** để hỏi tức thì. Ô “Ván hiện tại” là tuỳ chọn. |
+| **🤖 Hỏi AI – Nhập thủ công** | Chọn chế độ (Kế hoạch vòng, Kinh tế, Chọn lõi, Ai cầm đồ, Hỏi đáp), sửa ván rồi bấm **HỎI MODEL**. Phần “AI suy nghĩ” được ẩn, bấm **Xem AI suy nghĩ** khi cần. |
 | **Báo: Bật/Tắt** | Rung + thông báo khi đến lúc roll hoặc shop có tướng cần. |
 | **Thắng / Thua / Ghi trận** | Ghi kết quả để model dự đoán tự học theo cách bạn chơi. |
 | **Đội hình đang theo** | Ảnh tướng, số sao, trang bị, tên đồ, lõi gợi ý. Chạm để đổi đội. |
