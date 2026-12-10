@@ -20,10 +20,10 @@ jobs:
             test/test_predictor.cpp -o out/test_predictor
           ./out/test_predictor
 
-      - name: Install build tools (cmake, ninja, pillow)
+      - name: Install Pillow in venv
         run: |
-          brew install cmake ninja
-          python3 -m pip install --upgrade pip pillow
+          python3 -m venv .venv
+          .venv/bin/pip install pillow
 
       - name: Checkout llama.cpp at b0a74d5
         run: |
@@ -96,7 +96,7 @@ jobs:
 
       - name: Package TFTCoach-Lite.ipa
         run: |
-          python3 package.py
+          .venv/bin/python3 package.py
           ls -lh out/ipa/ out/TFTCoachTweak.dylib
 
       - name: Upload build artifacts
