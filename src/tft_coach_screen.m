@@ -448,8 +448,9 @@ static void DrawText(NSString *s, CGRect r, UIFont *f, UIColor *c, NSTextAlignme
     NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new];
     ps.alignment = align;
     ps.lineBreakMode = lines == 1 ? NSLineBreakByTruncatingTail : NSLineBreakByWordWrapping;
-    NSDictionary *a = @{NSFontAttributeName: f, NSForegroundColorAttributeName: c, NSParagraphStyleAttributeName: ps};
-    [s drawWithRect:r options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine attributes:a context:nil];
+    NSMutableAttributedString *a = [TFTRichText(s, f, c) mutableCopy];
+    [a addAttribute:NSParagraphStyleAttributeName value:ps range:NSMakeRange(0, a.length)];
+    [a drawWithRect:r options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine context:nil];
 }
 
 static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
@@ -457,7 +458,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     [[UIColor colorWithRed:0.05 green:0.07 blue:0.11 alpha:1] setFill];
     [[UIBezierPath bezierPathWithRect:bounds] fill];
     CGFloat p = MAX(8, w * 0.03);
-    CGFloat fs = MAX(11, MIN(h / 14.0, w / 24));
+    CGFloat fs = MAX(10, MIN(h / 15.5, w / 26));
     UIFont *bold = TFTRoundedFont(fs, UIFontWeightBold);
     UIFont *med = TFTRoundedFont(fs * 0.92, UIFontWeightSemibold);
     UIFont *small = TFTRoundedFont(fs * 0.78, UIFontWeightMedium);
@@ -543,7 +544,16 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
 }
 
 - (void)setModel:(TFTHUDModel *)model {
+    NSString *oldKey = [NSString stringWithFormat:@"%@|%@|%@", _model.title, _model.levelText, _model.alert];
+    NSString *newKey = [NSString stringWithFormat:@"%@|%@|%@", model.title, model.levelText, model.alert];
     _model = model;
+    if (![oldKey isEqualToString:newKey]) {
+        CATransition *fade = [CATransition animation];
+        fade.type = kCATransitionFade;
+        fade.duration = 0.3;
+        fade.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [_canvas.layer addAnimation:fade forKey:@"fade"];
+    }
     [_canvas setNeedsDisplay];
 }
 
@@ -594,7 +604,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
 - (instancetype)initWithComp:(TFTMetaComp *)comp fontSize:(CGFloat)fontSize level:(NSInteger)level {
     if ((self = [super init])) {
         _comp = comp;
-        _fs = fontSize;
+        _fs = MAX(14, fontSize - 2);
         _level = MIN(10, MAX(5, level));
         _guide = [TFTMetaStore.shared fallbackGuideForComp:comp];
     }
@@ -671,7 +681,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     [_stack addArrangedSubview:card];
 
     // Theo cấp
-    [_stack addArrangedSubview:[self section:TFTL(@"Đội hình theo cấp", @"Board by level") icon:@"hexagon.fill" color:[UIColor colorWithRed:1 green:0.8 blue:0.35 alpha:1]]];
+    [_stack addArrangedSubview:[self section:TFTL(@"Đội hình theo cấp", @"Board by level") icon:@"square.grid.3x3.fill" color:[UIColor colorWithRed:1 green:0.8 blue:0.35 alpha:1]]];
     _levelSeg = [[UISegmentedControl alloc] initWithItems:@[@"Lv5", @"Lv6", @"Lv7", @"Lv8", @"Lv9", @"Lv10"]];
     [_levelSeg setTitleTextAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:MIN(20, _fs - 1) weight:UIFontWeightBold]} forState:UIControlStateNormal];
     [_levelSeg.heightAnchor constraintEqualToConstant:46].active = YES;
@@ -690,7 +700,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     _grid.maxSide = 52;
     [_stack addArrangedSubview:_grid];
 
-    [_stack addArrangedSubview:[self section:TFTL(@"Cách đánh ở cấp này", @"How to play this level") icon:@"lightbulb.fill" color:[UIColor colorWithRed:1 green:0.9 blue:0.4 alpha:1]]];
+    [_stack addArrangedSubview:[self section:TFTL(@"Cách đánh ở cấp này", @"How to play this level") icon:@"text.book.closed.fill" color:[UIColor colorWithRed:1 green:0.9 blue:0.4 alpha:1]]];
     _tips = [self label:MAX(14, _fs - 3) weight:UIFontWeightRegular color:UIColor.labelColor];
     [_stack addArrangedSubview:_tips];
     [_stack addArrangedSubview:[self section:TFTL(@"Gợi ý theo meta (từ ván của bạn)", @"Meta tips (from your game)") icon:@"scope" color:[UIColor colorWithRed:1 green:0.55 blue:0.3 alpha:1]]];
@@ -699,7 +709,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
 
     UIButtonConfiguration *ac = [UIButtonConfiguration filledButtonConfiguration];
     ac.cornerStyle = UIButtonConfigurationCornerStyleLarge;
-    ac.image = [UIImage systemImageNamed:@"wand.and.stars"];
+    ac.image = [UIImage systemImageNamed:@"sparkle"];
     ac.baseBackgroundColor = [UIColor colorWithRed:0.42 green:0.30 blue:0.95 alpha:1];
     ac.imagePadding = 8;
     ac.contentInsets = NSDirectionalEdgeInsetsMake(14, 12, 14, 12);
@@ -721,7 +731,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     _carouselBox.spacing = 8;
     [_stack addArrangedSubview:_carouselBox];
 
-    [_stack addArrangedSubview:[self section:TFTL(@"Lõi gợi ý", @"Recommended augments") icon:@"sparkles" color:[UIColor colorWithRed:0.7 green:0.55 blue:1 alpha:1]]];
+    [_stack addArrangedSubview:[self section:TFTL(@"Lõi gợi ý", @"Recommended augments") icon:@"seal.fill" color:[UIColor colorWithRed:0.7 green:0.55 blue:1 alpha:1]]];
     _augBox = [UIStackView new];
     _augBox.axis = UILayoutConstraintAxisVertical;
     _augBox.spacing = 8;
@@ -751,8 +761,24 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     item.title = TFTL(@"✓ Đang theo", @"✓ Following");
 }
 
+- (NSAttributedString *)spaced:(NSAttributedString *)a {
+    NSMutableAttributedString *m = [a mutableCopy];
+    NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new];
+    ps.lineSpacing = 3;
+    ps.paragraphSpacing = 7;
+    [m addAttribute:NSParagraphStyleAttributeName value:ps range:NSMakeRange(0, m.length)];
+    return m;
+}
+
 - (void)levelChanged {
     _level = _levelSeg.selectedSegmentIndex + 5;
+    for (UIView *v in @[_hex, _grid, _tips, _levelInfo, _adviceLabel]) {
+        CATransition *fade = [CATransition animation];
+        fade.type = kCATransitionFade;
+        fade.duration = 0.28;
+        [v.layer addAnimation:fade forKey:@"fade"];
+    }
+    [[UISelectionFeedbackGenerator new] selectionChanged];
     [NSNotificationCenter.defaultCenter postNotificationName:TFTLevelChangedNotification object:nil userInfo:@{@"level": @(_level)}];
     _aiText.text = @"";
     [self reloadGuide];
@@ -767,15 +793,16 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     _grid.highlightNames = _level > 5 ? added : nil;
     _grid.units = board;
     _hex.units = board;
-    _adviceLabel.text = [TFTMetaAdvice(_comp, _guide, _level, TFTGlobalInputText ?: @"") componentsJoinedByString:@"\n"];
+    _adviceLabel.attributedText = [self spaced:TFTRichText([TFTMetaAdvice(_comp, _guide, _level, TFTGlobalInputText ?: @"") componentsJoinedByString:@"\n"],
+                                                      _adviceLabel.font, [UIColor colorWithRed:0.98 green:0.86 blue:0.55 alpha:1])];
 
     NSMutableArray *info = [NSMutableArray array];
     NSString *when = _guide.timing[@(_level)];
     if (when.length) [info addObject:[NSString stringWithFormat:TFTL(@"Lên Lv%ld ở vòng %@", @"Hit Lv%ld at %@"), (long)_level, when]];
     if (_guide.rollLevel) [info addObject:[NSString stringWithFormat:TFTL(@"Roll chính ở Lv%ld", @"Main roll at Lv%ld"), (long)_guide.rollLevel]];
-    if (_level == _guide.rollLevel) [info addObject:@"🔥"];
+    if (_level == _guide.rollLevel) [info addObject:TFTL(@"CẤP ROLL", @"ROLL LEVEL")];
     _levelInfo.text = [info componentsJoinedByString:@" · "];
-    _tips.text = TFTLevelTips(_comp, _guide, _level);
+    _tips.attributedText = [self spaced:TFTRichText(TFTLevelTips(_comp, _guide, _level), _tips.font, UIColor.labelColor)];
     _noteLabel.text = _guide.note;
 
     UIButtonConfiguration *c = _aiButton.configuration;
@@ -809,7 +836,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
         [badge.heightAnchor constraintEqualToConstant:30].active = YES;
         [badge setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
         UILabel *txt = [self label:MAX(14, _fs - 4) weight:UIFontWeightMedium color:UIColor.labelColor];
-        txt.text = r[@"text"];
+        txt.attributedText = TFTRichText(r[@"text"], txt.font, UIColor.labelColor);
         UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[badge, txt]];
         row.spacing = 10;
         row.alignment = UIStackViewAlignmentTop;
@@ -948,6 +975,37 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     CGPoint _start;
 }
 
+// Biểu tượng nút nổi: khiên lục giác vàng + ngôi sao, giống icon app.
++ (UIImage *)bubbleIcon {
+    CGFloat S = 40;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(S, S)];
+    return [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        (void)ctx;
+        CGFloat c = S / 2, R = S * 0.46;
+        UIBezierPath *hex = [UIBezierPath bezierPath];
+        for (int k = 0; k < 6; k++) {
+            CGFloat a = (CGFloat)(-M_PI_2 + k * M_PI / 3);
+            CGPoint p = CGPointMake(c + R * cos(a), c + R * sin(a));
+            if (k == 0) [hex moveToPoint:p]; else [hex addLineToPoint:p];
+        }
+        [hex closePath];
+        hex.lineWidth = 3;
+        hex.lineJoinStyle = kCGLineJoinRound;
+        [[UIColor colorWithRed:1 green:0.82 blue:0.4 alpha:1] setStroke];
+        [hex stroke];
+        UIBezierPath *star = [UIBezierPath bezierPath];
+        for (int k = 0; k < 8; k++) {
+            CGFloat a = (CGFloat)(-M_PI_2 + k * M_PI / 4);
+            CGFloat rr = (k % 2 == 0) ? S * 0.3 : S * 0.075;
+            CGPoint p = CGPointMake(c + rr * cos(a), c + rr * sin(a));
+            if (k == 0) [star moveToPoint:p]; else [star addLineToPoint:p];
+        }
+        [star closePath];
+        [UIColor.whiteColor setFill];
+        [star fill];
+    }];
+}
+
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:CGRectMake(0, 0, 64, 64)])) {
         self.backgroundColor = UIColor.clearColor;
@@ -966,11 +1024,18 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
         self.layer.shadowOpacity = 0.35;
         self.layer.shadowRadius = 6;
         self.layer.shadowOffset = CGSizeMake(0, 3);
-        UIImageView *icon = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"sparkles"
-                                                                       withConfiguration:[UIImageSymbolConfiguration configurationWithPointSize:28 weight:UIImageSymbolWeightBold]]];
-        icon.tintColor = UIColor.whiteColor;
+        UIImageView *icon = [[UIImageView alloc] initWithImage:[TFTFloatingBubble bubbleIcon]];
         icon.center = CGPointMake(32, 32);
         [self addSubview:icon];
+        self.layer.shadowColor = [UIColor colorWithRed:0.55 green:0.4 blue:1 alpha:1].CGColor;
+        self.layer.shadowOpacity = 0.6;
+        self.layer.shadowRadius = 10;
+        self.layer.shadowOffset = CGSizeZero;
+        CABasicAnimation *breath = [CABasicAnimation animationWithKeyPath:@"shadowRadius"];
+        breath.fromValue = @6; breath.toValue = @14;
+        breath.duration = 1.6; breath.autoreverses = YES; breath.repeatCount = HUGE_VALF;
+        breath.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionEaseInEaseOut];
+        [self.layer addAnimation:breath forKey:@"breath"];
         self.isAccessibilityElement = YES;
         self.accessibilityLabel = TFTL(@"Mở Coach theo cấp", @"Open level coach");
         [self addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(tapped)]];
@@ -990,8 +1055,11 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
 }
 
 - (void)tapped {
-    [UIView animateWithDuration:0.08 animations:^{ self.transform = CGAffineTransformMakeScale(0.9, 0.9); }
-                     completion:^(BOOL f) { self.transform = CGAffineTransformIdentity; }];
+    [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleMedium] impactOccurred];
+    [UIView animateWithDuration:0.1 animations:^{ self.transform = CGAffineTransformMakeScale(0.86, 0.86); } completion:^(BOOL f) {
+        [UIView animateWithDuration:0.5 delay:0 usingSpringWithDamping:0.4 initialSpringVelocity:1 options:0
+                         animations:^{ self.transform = CGAffineTransformIdentity; } completion:nil];
+    }];
     if (self.onTap) self.onTap();
 }
 

@@ -22,11 +22,20 @@ extern NSString *const TFTImageLoaderDidLoadNotification;
 
 UIColor *TFTCostColor(NSInteger cost);
 UIFont *TFTRoundedFont(CGFloat size, UIFontWeight weight);
+// Icon vẽ riêng: ô bo góc nền chuyển màu + biểu tượng trắng.
+UIImage *TFTBadgeIcon(NSString *symbol, UIColor *color, CGFloat size);
+// Biểu tượng nét mảnh một màu (dùng trong dòng chữ).
+UIImage *TFTGlyph(NSString *symbol, UIColor *color, CGFloat pointSize);
+// Đổi emoji trong câu thành icon nét mảnh cùng màu, chữ gọn hơn.
+NSAttributedString *TFTRichText(NSString *text, UIFont *font, UIColor *color);
+// Hiệu ứng nhún khi bấm nút.
+void TFTAddPressAnimation(UIControl *control);
 UIColor *TFTTierColor(NSString *tier);
 
 // Thẻ đội hình: tên, tier, cách lên cấp, số liệu, ảnh tướng + trang bị.
 @interface TFTCompCardView : UIView
 @property (nonatomic) CGFloat fontSize;
+@property (nonatomic) CGFloat maxTileSide;   // cạnh ảnh tướng tối đa (mặc định 52)
 @property (nonatomic) BOOL compact;          // YES: ẩn dòng chữ trang bị (dùng trong danh sách)
 - (void)showComp:(nullable TFTMetaComp *)comp;
 - (void)showPlaceholder:(NSString *)text;

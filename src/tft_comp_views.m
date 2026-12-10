@@ -99,6 +99,119 @@ NSString *const TFTImageLoaderDidLoadNotification = @"TFTImageLoaderDidLoadNotif
 
 #pragma mark - Colors
 
+
+static UIColor *Shade(UIColor *c, CGFloat delta) {
+    CGFloat h, sa, b, a;
+    if (![c getHue:&h saturation:&sa brightness:&b alpha:&a]) return c;
+    return [UIColor colorWithHue:h saturation:MAX(0, MIN(1, sa - delta * 0.3)) brightness:MAX(0, MIN(1, b + delta)) alpha:a];
+}
+
+UIImage *TFTBadgeIcon(NSString *symbol, UIColor *color, CGFloat size) {
+    static NSCache *cache;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ cache = [NSCache new]; });
+    NSString *key = [NSString stringWithFormat:@"%@|%@|%.0f", symbol, color.description, size];
+    UIImage *hit = [cache objectForKey:key];
+    if (hit) return hit;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(size, size)];
+    UIImage *img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGRect rect = CGRectMake(0, 0, size, size);
+        UIBezierPath *sq = [UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:size * 0.3];
+        CGContextSaveGState(ctx.CGContext);
+        [sq addClip];
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        NSArray *cols = @[(id)Shade(color, 0.16).CGColor, (id)Shade(color, -0.12).CGColor];
+        CGGradientRef g = CGGradientCreateWithColors(cs, (__bridge CFArrayRef)cols, NULL);
+        CGContextDrawLinearGradient(ctx.CGContext, g, CGPointMake(0, 0), CGPointMake(size * 0.3, size), 0);
+        CGGradientRelease(g);
+        CGColorSpaceRelease(cs);
+        [[UIColor colorWithWhite:1 alpha:0.16] setFill];
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(-size * 0.3, -size * 0.75, size * 1.6, size * 1.15)] fill];
+        CGContextRestoreGState(ctx.CGContext);
+        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:size * 0.46 weight:UIImageSymbolWeightSemibold];
+        UIImage *glyph = [[UIImage systemImageNamed:symbol withConfiguration:cfg] imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
+        if (glyph) {
+            CGSize gs = glyph.size;
+            [glyph drawInRect:CGRectMake((size - gs.width) / 2, (size - gs.height) / 2, gs.width, gs.height)];
+        }
+    }];
+    img = [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
+    [cache setObject:img forKey:key];
+    return img;
+}
+
+UIImage *TFTGlyph(NSString *symbol, UIColor *color, CGFloat pointSize) {
+    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:pointSize weight:UIImageSymbolWeightSemibold];
+    return [[UIImage systemImageNamed:symbol withConfiguration:cfg] imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal];
+}
+
+NSAttributedString *TFTRichText(NSString *text, UIFont *font, UIColor *color) {
+    static NSArray *map;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        UIColor *gold = [UIColor colorWithRed:0.98 green:0.80 blue:0.35 alpha:1];
+        UIColor *blue = [UIColor colorWithRed:0.45 green:0.72 blue:1.0 alpha:1];
+        UIColor *orange = [UIColor colorWithRed:1.0 green:0.58 blue:0.34 alpha:1];
+        UIColor *red = [UIColor colorWithRed:1.0 green:0.42 blue:0.42 alpha:1];
+        UIColor *green = [UIColor colorWithRed:0.38 green:0.86 blue:0.56 alpha:1];
+        UIColor *violet = [UIColor colorWithRed:0.72 green:0.58 blue:1.0 alpha:1];
+        UIColor *teal = [UIColor colorWithRed:0.35 green:0.85 blue:0.85 alpha:1];
+        UIColor *grey = [UIColor colorWithWhite:0.7 alpha:1];
+        map = @[
+            @[@"⚠️", @"exclamationmark.triangle.fill", red], @[@"⚠", @"exclamationmark.triangle.fill", red],
+            @[@"💰", @"dollarsign.circle.fill", gold], @[@"⬆️", @"arrow.up.circle.fill", blue], @[@"⬆", @"arrow.up.circle.fill", blue],
+            @[@"🔥", @"arrow.triangle.2.circlepath.circle.fill", orange], @[@"🎯", @"scope", orange],
+            @[@"🛒", @"cart.fill", green], @[@"💸", @"tag.fill", red], @[@"🔄", @"arrow.left.arrow.right.circle.fill", teal],
+            @[@"🎒", @"shield.lefthalf.filled", teal], @[@"ℹ️", @"info.circle.fill", grey], @[@"ℹ", @"info.circle.fill", grey],
+            @[@"⏱", @"clock.fill", blue], @[@"🧩", @"square.grid.2x2.fill", gold], @[@"➕", @"plus.circle.fill", green],
+            @[@"🛡", @"shield.fill", teal], @[@"⚔️", @"bolt.fill", orange], @[@"⚔", @"bolt.fill", orange],
+            @[@"👑", @"crown.fill", gold], @[@"🧱", @"shield.lefthalf.filled", teal], @[@"🎠", @"circle.hexagongrid.fill", orange],
+            @[@"✨", @"sparkle", violet], @[@"⏭", @"forward.end.fill", blue], @[@"📌", @"pin.fill", violet],
+            @[@"🤖", @"cpu", violet], @[@"🚀", @"arrow.up.right.circle.fill", blue],
+        ];
+    });
+    NSMutableAttributedString *out = [[NSMutableAttributedString alloc] initWithString:text ?: @""
+                                                                            attributes:@{NSFontAttributeName: font, NSForegroundColorAttributeName: color}];
+    for (NSArray *e in map) {
+        NSString *emo = e[0];
+        NSRange r;
+        while ((r = [out.string rangeOfString:emo]).location != NSNotFound) {
+            NSRange full = r;
+            if (NSMaxRange(full) < out.length && [out.string characterAtIndex:NSMaxRange(full)] == 0xFE0F) full.length += 1;
+            NSTextAttachment *att = [NSTextAttachment new];
+            UIImage *g = TFTGlyph(e[1], e[2], font.pointSize * 0.9);
+            att.image = g;
+            CGFloat h = font.pointSize * 1.0;
+            CGFloat w = g.size.height > 0 ? g.size.width * h / g.size.height : h;
+            att.bounds = CGRectMake(0, (font.capHeight - h) / 2.0, w, h);
+            [out replaceCharactersInRange:full withAttributedString:[NSAttributedString attributedStringWithAttachment:att]];
+        }
+    }
+    return out;
+}
+
+@interface TFTPressTarget : NSObject
+@end
+@implementation TFTPressTarget
++ (instancetype)shared { static TFTPressTarget *t; static dispatch_once_t o; dispatch_once(&o, ^{ t = [TFTPressTarget new]; }); return t; }
+- (void)down:(UIControl *)c {
+    [UIView animateWithDuration:0.12 delay:0 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{ c.transform = CGAffineTransformMakeScale(0.95, 0.95); c.alpha = 0.85; } completion:nil];
+}
+- (void)up:(UIControl *)c {
+    [UIView animateWithDuration:0.45 delay:0 usingSpringWithDamping:0.45 initialSpringVelocity:0.8
+                        options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
+                     animations:^{ c.transform = CGAffineTransformIdentity; c.alpha = 1; } completion:nil];
+    if (@available(iOS 13.0, *)) [[[UIImpactFeedbackGenerator alloc] initWithStyle:UIImpactFeedbackStyleSoft] impactOccurred];
+}
+@end
+
+void TFTAddPressAnimation(UIControl *control) {
+    TFTPressTarget *t = [TFTPressTarget shared];
+    [control addTarget:t action:@selector(down:) forControlEvents:UIControlEventTouchDown | UIControlEventTouchDragEnter];
+    [control addTarget:t action:@selector(up:) forControlEvents:UIControlEventTouchUpInside | UIControlEventTouchUpOutside | UIControlEventTouchCancel | UIControlEventTouchDragExit];
+}
+
 UIFont *TFTRoundedFont(CGFloat size, UIFontWeight weight) {
     UIFont *f = [UIFont systemFontOfSize:size weight:weight];
     UIFontDescriptor *d = [f.fontDescriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded];
@@ -286,6 +399,7 @@ UIColor *TFTTierColor(NSString *t) {
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         _fontSize = 17;
+        _maxTileSide = 52;
         self.backgroundColor = [UIColor colorWithRed:0.09 green:0.10 blue:0.15 alpha:1];
         self.layer.cornerRadius = 18;
         self.layer.cornerCurve = kCACornerCurveContinuous;
@@ -375,7 +489,18 @@ UIColor *TFTTierColor(NSString *t) {
     NSString *tier = comp.tier.length ? comp.tier : @"–";
     _tierBadge.text = [NSString stringWithFormat:@" %@ ", tier];
     _tierBadge.backgroundColor = TFTTierColor(comp.tier);
-    _title.text = comp.tag.length ? [NSString stringWithFormat:@"%@  🔥%@", comp.name, comp.tag] : comp.name;
+    NSMutableAttributedString *tt = [[NSMutableAttributedString alloc] initWithString:comp.name ?: @""];
+    if (comp.tag.length) {
+        [tt appendAttributedString:[[NSAttributedString alloc] initWithString:@"  "]];
+        [tt appendAttributedString:[[NSAttributedString alloc] initWithString:[NSString stringWithFormat:@" %@ ", comp.tag]
+            attributes:@{NSFontAttributeName: TFTRoundedFont(MAX(10, _fontSize * 0.6), UIFontWeightHeavy),
+                         NSForegroundColorAttributeName: UIColor.whiteColor,
+                         NSBackgroundColorAttributeName: [UIColor colorWithRed:0.95 green:0.33 blue:0.38 alpha:1],
+                         NSBaselineOffsetAttributeName: @2}]];
+    }
+    _title.attributedText = tt;
+    self.alpha = 0.4;
+    [UIView animateWithDuration:0.3 animations:^{ self.alpha = 1; }];
 
     NSMutableArray *sub = [NSMutableArray arrayWithObject:comp.source];
     if (comp.levelling.length) [sub addObject:comp.levelling];
@@ -421,7 +546,7 @@ UIColor *TFTTierColor(NSString *t) {
     // Cạnh ảnh: cố gắng xếp tối đa 2 hàng, ảnh từ 44 đến 64pt.
     NSUInteger perRow = (NSUInteger)ceil(n / 2.0);
     CGFloat side = floor((w - gap * (perRow - 1)) / perRow);
-    side = MIN(64, side);
+    side = MIN(_maxTileSide, side);
     if (side < 44) {
         side = 44;
         perRow = MAX(1, (NSUInteger)floor((w + gap) / (side + gap)));
@@ -606,6 +731,17 @@ UIColor *TFTTierColor(NSString *t) {
 
 - (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 2; }
 
+- (void)tableView:(UITableView *)tv willDisplayCell:(UITableViewCell *)cell forRowAtIndexPath:(NSIndexPath *)ip {
+    if (ip.section != 0) return;
+    cell.alpha = 0;
+    cell.transform = CGAffineTransformMakeTranslation(0, 18);
+    [UIView animateWithDuration:0.45 delay:MIN(0.25, ip.row * 0.03) usingSpringWithDamping:0.85 initialSpringVelocity:0.3
+                        options:UIViewAnimationOptionAllowUserInteraction animations:^{
+        cell.alpha = 1;
+        cell.transform = CGAffineTransformIdentity;
+    } completion:nil];
+}
+
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)section {
     if (section == 0) return _rows.count;
     return (_query.length || _browse) ? 0 : tft_comp_count();
@@ -620,7 +756,8 @@ UIColor *TFTTierColor(NSString *t) {
     if (ip.section == 0) {
         TFTCompCell *cell = [tv dequeueReusableCellWithIdentifier:@"comp" forIndexPath:ip];
         TFTMetaComp *c = _rows[ip.row];
-        cell.card.fontSize = _fontSize - 2;
+        cell.card.fontSize = MAX(14, _fontSize - 4);
+        cell.card.maxTileSide = 44;
         [cell.card showComp:c];
         BOOL sel = [c.compId isEqualToString:_selectedId];
         cell.card.layer.borderWidth = sel ? 2.5 : 0;
