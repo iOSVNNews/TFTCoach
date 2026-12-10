@@ -2,6 +2,7 @@
 #import <UIKit/UIKit.h>
 #import <UserNotifications/UserNotifications.h>
 #import <stdatomic.h>
+#import <objc/runtime.h>
 #import "tft_comp_advisor.h"
 #import "tft_engine.h"
 #import "tft_coach_screen.h"
@@ -58,6 +59,47 @@ static NSString *U(const char *s) {
     return [NSString stringWithUTF8String:s] ?: @"";
 }
 
+#pragma mark - Icon style
+
+static const void *kAccentKey = &kAccentKey;
+
+// Màu nhấn cho từng biểu tượng (SF Symbols dạng đặc, tô 2 lớp màu).
+static UIColor *AccentForIcon(NSString *icon) {
+    NSDictionary<NSString *, UIColor *> *m = @{
+        @"pip.fill": [UIColor colorWithRed:0.30 green:0.82 blue:1.00 alpha:1],
+        @"pip.exit": [UIColor colorWithRed:0.30 green:0.82 blue:1.00 alpha:1],
+        @"bell.badge.fill": [UIColor colorWithRed:1.00 green:0.62 blue:0.25 alpha:1],
+        @"bell.slash.fill": [UIColor colorWithRed:0.62 green:0.65 blue:0.72 alpha:1],
+        @"checkmark.seal.fill": [UIColor colorWithRed:0.30 green:0.88 blue:0.52 alpha:1],
+        @"xmark.octagon.fill": [UIColor colorWithRed:1.00 green:0.38 blue:0.40 alpha:1],
+        @"trophy.fill": [UIColor colorWithRed:1.00 green:0.80 blue:0.30 alpha:1],
+        @"square.stack.3d.up.fill": [UIColor colorWithRed:0.68 green:0.52 blue:1.00 alpha:1],
+        @"arrow.triangle.2.circlepath.circle.fill": [UIColor colorWithRed:0.25 green:0.85 blue:0.80 alpha:1],
+        @"arrow.down.circle.fill": [UIColor colorWithRed:0.30 green:0.82 blue:1.00 alpha:1],
+        @"doc.text.fill": [UIColor colorWithRed:0.55 green:0.70 blue:1.00 alpha:1],
+        @"doc.on.clipboard.fill": [UIColor colorWithRed:0.45 green:0.85 blue:0.70 alpha:1],
+        @"trash.fill": [UIColor colorWithRed:1.00 green:0.45 blue:0.45 alpha:1],
+        @"doc.on.doc.fill": [UIColor colorWithRed:0.55 green:0.70 blue:1.00 alpha:1],
+        @"curlybraces.square.fill": [UIColor colorWithRed:0.80 green:0.60 blue:1.00 alpha:1],
+    };
+    return m[icon] ?: [UIColor colorWithRed:0.55 green:0.75 blue:1.0 alpha:1];
+}
+
+// Nút kiểu thẻ tối: nền nhẹ theo màu nhấn, viền mảnh, biểu tượng màu.
+static UIButtonConfiguration *CardConfig(NSString *title, NSString *icon, UIColor *accent) {
+    UIButtonConfiguration *c = [UIButtonConfiguration plainButtonConfiguration];
+    c.title = title;
+    if (icon) c.image = [UIImage systemImageNamed:icon];
+    c.baseForegroundColor = UIColor.labelColor;
+    UIBackgroundConfiguration *bg = [UIBackgroundConfiguration clearConfiguration];
+    bg.backgroundColor = [accent colorWithAlphaComponent:0.14];
+    bg.cornerRadius = 16;
+    bg.strokeColor = [accent colorWithAlphaComponent:0.45];
+    bg.strokeWidth = 1;
+    c.background = bg;
+    return c;
+}
+
 #pragma mark - Modes
 
 typedef NS_ENUM(NSInteger, TFTMode) {
@@ -82,11 +124,11 @@ static NSString *ModeTitle(TFTMode m) {
 
 static NSString *ModeIcon(TFTMode m) {
     switch (m) {
-        case TFTModePlan: return @"list.bullet.rectangle";
-        case TFTModeEconomy: return @"dollarsign.circle";
+        case TFTModePlan: return @"list.bullet.rectangle.fill";
+        case TFTModeEconomy: return @"dollarsign.circle.fill";
         case TFTModeAugment: return @"sparkles";
         case TFTModeItem: return @"shield.lefthalf.filled";
-        case TFTModeKnowledge: return @"questionmark.bubble";
+        case TFTModeKnowledge: return @"questionmark.bubble.fill";
         default: return @"circle";
     }
 }
@@ -292,12 +334,13 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 #pragma mark Layout
 
 - (UIButton *)smallButton:(NSString *)title icon:(NSString *)icon action:(SEL)sel {
-    UIButtonConfiguration *c = [UIButtonConfiguration tintedButtonConfiguration];
-    c.title = title;
-    if (icon) c.image = [UIImage systemImageNamed:icon];
+    UIColor *accent = AccentForIcon(icon);
+    UIButtonConfiguration *c = CardConfig(title, icon, accent);
+    c.contentInsets = NSDirectionalEdgeInsetsMake(12, 10, 12, 10);
     c.imagePadding = 6;
     c.cornerStyle = UIButtonConfigurationCornerStyleMedium;
     UIButton *b = [UIButton buttonWithConfiguration:c primaryAction:nil];
+    objc_setAssociatedObject(b, kAccentKey, accent, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
     [_scalable addObject:b];
     return b;
@@ -305,15 +348,14 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 
 // Nút trong lưới: biểu tượng trên, chữ dưới 1 dòng — không bị dồn chữ dọc.
 - (UIButton *)gridButton:(NSString *)title icon:(NSString *)icon action:(SEL)sel {
-    UIButtonConfiguration *c = [UIButtonConfiguration tintedButtonConfiguration];
-    c.title = title;
-    if (icon) c.image = [UIImage systemImageNamed:icon];
+    UIColor *accent = AccentForIcon(icon);
+    UIButtonConfiguration *c = CardConfig(title, icon, accent);
     c.imagePlacement = NSDirectionalRectEdgeTop;
-    c.imagePadding = 4;
+    c.imagePadding = 6;
     c.titleLineBreakMode = NSLineBreakByTruncatingTail;
-    c.cornerStyle = UIButtonConfigurationCornerStyleLarge;
-    c.contentInsets = NSDirectionalEdgeInsetsMake(10, 4, 10, 4);
+    c.contentInsets = NSDirectionalEdgeInsetsMake(12, 4, 12, 4);
     UIButton *b = [UIButton buttonWithConfiguration:c primaryAction:nil];
+    objc_setAssociatedObject(b, kAccentKey, accent, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     b.titleLabel.adjustsFontSizeToFitWidth = YES;
     b.titleLabel.minimumScaleFactor = 0.6;
     [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
@@ -368,7 +410,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         [it setTitleTextAttributes:@{NSFontAttributeName: barFont} forState:UIControlStateHighlighted];
     }
     self.navigationItem.rightBarButtonItems = @[bigger, smaller];
-    UIBarButtonItem *info = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"info.circle"] style:UIBarButtonItemStylePlain target:self action:@selector(showInfo)];
+    UIBarButtonItem *info = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"info.circle.fill"] style:UIBarButtonItemStylePlain target:self action:@selector(showInfo)];
     UIBarButtonItem *lang = [[UIBarButtonItem alloc] initWithTitle:TFTL(@"EN", @"VI") style:UIBarButtonItemStylePlain target:self action:@selector(toggleLanguage)];
     [lang setTitleTextAttributes:@{NSFontAttributeName: barFont} forState:UIControlStateNormal];
     self.navigationItem.leftBarButtonItems = @[info, lang];
@@ -406,7 +448,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     _progress.hidden = YES;
     [_stack addArrangedSubview:_progress];
 
-    _downloadButton = [self smallButton:TFTL(@"Tải model (610 MB)", @"Download model (610 MB)") icon:@"arrow.down.circle" action:@selector(downloadModel)];
+    _downloadButton = [self smallButton:TFTL(@"Tải model (610 MB)", @"Download model (610 MB)") icon:@"arrow.down.circle.fill" action:@selector(downloadModel)];
     _downloadButton.hidden = YES;
     [_stack addArrangedSubview:_downloadButton];
 
@@ -428,15 +470,15 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     _pip.onRestore = ^{ dispatch_after(dispatch_time(DISPATCH_TIME_NOW, (int64_t)(0.4 * NSEC_PER_SEC)), dispatch_get_main_queue(), ^{ [weakPiP openCoach]; }); };
     _hudPreview.onImagesLoaded = ^{ [weakPiP.pipRef refreshFrame]; };
 
-    _pipButton = [self gridButton:TFTL(@"HUD nổi", @"Floating HUD") icon:@"pip.enter" action:@selector(togglePiP)];
+    _pipButton = [self gridButton:TFTL(@"HUD nổi", @"Floating HUD") icon:@"pip.fill" action:@selector(togglePiP)];
     _alertButton = [self gridButton:(_alertsEnabled ? TFTL(@"Báo: Bật", @"Alerts: On") : TFTL(@"Báo: Tắt", @"Alerts: Off"))
-                               icon:(_alertsEnabled ? @"bell.badge.fill" : @"bell.slash")
+                               icon:(_alertsEnabled ? @"bell.badge.fill" : @"bell.slash.fill")
                              action:@selector(toggleAlerts)];
     [_stack addArrangedSubview:[self rowOf:@[_pipButton, _alertButton]]];
     [_stack addArrangedSubview:[self rowOf:@[
-        [self gridButton:TFTL(@"Thắng", @"Won") icon:@"checkmark.circle" action:@selector(recordRoundWon)],
-        [self gridButton:TFTL(@"Thua", @"Lost") icon:@"xmark.circle" action:@selector(recordRoundLost)],
-        [self gridButton:TFTL(@"Ghi trận", @"Log game") icon:@"flag.checkered" action:@selector(recordMatchTapped)],
+        [self gridButton:TFTL(@"Thắng", @"Won") icon:@"checkmark.seal.fill" action:@selector(recordRoundWon)],
+        [self gridButton:TFTL(@"Thua", @"Lost") icon:@"xmark.octagon.fill" action:@selector(recordRoundLost)],
+        [self gridButton:TFTL(@"Ghi trận", @"Log game") icon:@"trophy.fill" action:@selector(recordMatchTapped)],
     ]]];
 
     // Đội hình đang theo (ảnh tướng + trang bị, tự cập nhật từ lolchess.gg & MetaTFT)
@@ -448,8 +490,8 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     [_compCard addGestureRecognizer:tapCard];
     [_stack addArrangedSubview:_compCard];
 
-    _compButton = [self gridButton:TFTL(@"Đổi đội hình", @"Change comp") icon:@"square.grid.3x3.fill" action:@selector(openCompPicker)];
-    _metaRefreshButton = [self gridButton:TFTL(@"Cập nhật meta", @"Update meta") icon:@"arrow.clockwise" action:@selector(refreshMetaTapped)];
+    _compButton = [self gridButton:TFTL(@"Đổi đội hình", @"Change comp") icon:@"square.stack.3d.up.fill" action:@selector(openCompPicker)];
+    _metaRefreshButton = [self gridButton:TFTL(@"Cập nhật meta", @"Update meta") icon:@"arrow.triangle.2.circlepath.circle.fill" action:@selector(refreshMetaTapped)];
     [_stack addArrangedSubview:[self rowOf:@[_compButton, _metaRefreshButton]]];
     _metaInfoLabel = [self sectionLabel:@""];
     _metaInfoLabel.textColor = UIColor.secondaryLabelColor;
@@ -480,9 +522,9 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     [_stack addArrangedSubview:_input];
 
     UIStackView *tools = [[UIStackView alloc] initWithArrangedSubviews:@[
-        [self smallButton:TFTL(@"Mẫu", @"Template") icon:@"doc.text" action:@selector(resetTemplate)],
-        [self smallButton:TFTL(@"Dán", @"Paste") icon:@"doc.on.clipboard" action:@selector(pasteInput)],
-        [self smallButton:TFTL(@"Xoá", @"Clear") icon:@"trash" action:@selector(clearInput)],
+        [self smallButton:TFTL(@"Mẫu", @"Template") icon:@"doc.text.fill" action:@selector(resetTemplate)],
+        [self smallButton:TFTL(@"Dán", @"Paste") icon:@"doc.on.clipboard.fill" action:@selector(pasteInput)],
+        [self smallButton:TFTL(@"Xoá", @"Clear") icon:@"trash.fill" action:@selector(clearInput)],
     ]];
     tools.axis = UILayoutConstraintAxisHorizontal;
     tools.distribution = UIStackViewDistributionFillEqually;
@@ -505,8 +547,8 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     [_stack addArrangedSubview:_answer];
 
     UIStackView *copyRow = [[UIStackView alloc] initWithArrangedSubviews:@[
-        [self smallButton:TFTL(@"Chép kết quả", @"Copy result") icon:@"doc.on.doc" action:@selector(copyAnswer)],
-        [self smallButton:TFTL(@"Chép bản gốc", @"Copy raw") icon:@"curlybraces" action:@selector(copyRaw)],
+        [self smallButton:TFTL(@"Chép kết quả", @"Copy result") icon:@"doc.on.doc.fill" action:@selector(copyAnswer)],
+        [self smallButton:TFTL(@"Chép bản gốc", @"Copy raw") icon:@"curlybraces.square.fill" action:@selector(copyRaw)],
     ]];
     copyRow.axis = UILayoutConstraintAxisHorizontal;
     copyRow.distribution = UIStackViewDistributionFillEqually;
@@ -656,6 +698,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     UIButtonConfiguration *c = _modeButton.configuration;
     c.title = [NSString stringWithFormat:TFTL(@"Chế độ: %@  ▾", @"Mode: %@  ▾"), ModeTitle(_mode)];
     c.image = [UIImage systemImageNamed:ModeIcon(_mode)];
+    objc_setAssociatedObject(_modeButton, kAccentKey, [UIColor colorWithRed:0.55 green:0.75 blue:1.0 alpha:1], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     _modeButton.configuration = c;
     [self applyFontToButton:_modeButton bold:YES];
 }
@@ -677,7 +720,11 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         m[NSFontAttributeName] = f;
         return m;
     };
-    c.preferredSymbolConfigurationForImage = [UIImageSymbolConfiguration configurationWithPointSize:f.pointSize weight:UIImageSymbolWeightSemibold];
+    UIColor *accent = objc_getAssociatedObject(b, kAccentKey);
+    CGFloat iconSize = [_gridButtons containsObject:b] ? f.pointSize + 6 : f.pointSize;
+    UIImageSymbolConfiguration *sym = [UIImageSymbolConfiguration configurationWithPointSize:iconSize weight:UIImageSymbolWeightSemibold];
+    if (accent) sym = [sym configurationByApplyingConfiguration:[UIImageSymbolConfiguration configurationWithHierarchicalColor:accent]];
+    c.preferredSymbolConfigurationForImage = sym;
     b.configuration = c;
 }
 
@@ -906,8 +953,8 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         c.baseBackgroundColor = UIColor.systemRedColor;
     } else {
         c.title = TFTL(@"HỎI MODEL", @"ASK MODEL");
-        c.image = [UIImage systemImageNamed:@"brain.head.profile"];
-        c.baseBackgroundColor = UIColor.systemBlueColor;
+        c.image = [UIImage systemImageNamed:@"wand.and.stars"];
+        c.baseBackgroundColor = [UIColor colorWithRed:0.42 green:0.30 blue:0.95 alpha:1];
     }
     _askButton.configuration = c;
     _askButton.enabled = (_engine != NULL);
@@ -1066,7 +1113,13 @@ static bool OnPiece(const char *utf8, void *user) {
     [NSUserDefaults.standardUserDefaults setBool:_alertsEnabled forKey:@"alertsEnabled"];
     UIButtonConfiguration *c = _alertButton.configuration;
     c.title = _alertsEnabled ? TFTL(@"Báo: Bật", @"Alerts: On") : TFTL(@"Báo: Tắt", @"Alerts: Off");
-    c.image = [UIImage systemImageNamed:(_alertsEnabled ? @"bell.badge.fill" : @"bell.slash")];
+    c.image = [UIImage systemImageNamed:(_alertsEnabled ? @"bell.badge.fill" : @"bell.slash.fill")];
+    UIColor *acc = AccentForIcon(_alertsEnabled ? @"bell.badge.fill" : @"bell.slash.fill");
+    objc_setAssociatedObject(_alertButton, kAccentKey, acc, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
+    UIBackgroundConfiguration *bg = c.background;
+    bg.backgroundColor = [acc colorWithAlphaComponent:0.14];
+    bg.strokeColor = [acc colorWithAlphaComponent:0.45];
+    c.background = bg;
     _alertButton.configuration = c;
     [self applyFontToButton:_alertButton bold:NO];
     if (_alertsEnabled) {
@@ -1309,7 +1362,7 @@ static bool OnPiece(const char *utf8, void *user) {
 - (void)updatePiPButton:(BOOL)active {
     UIButtonConfiguration *c = _pipButton.configuration;
     c.title = active ? TFTL(@"Tắt HUD nổi", @"Close HUD") : TFTL(@"HUD nổi", @"Floating HUD");
-    c.image = [UIImage systemImageNamed:active ? @"pip.exit" : @"pip.enter"];
+    c.image = [UIImage systemImageNamed:active ? @"pip.exit" : @"pip.fill"];
     _pipButton.configuration = c;
     [self applyFontToButton:_pipButton bold:NO];
     if (active) [self flashStatus:TFTL(@"Đã bật HUD nổi — giờ chuyển sang game TFT, khung nổi sẽ đi theo.", @"Floating HUD on — switch to TFT, it will stay on top.")];
@@ -1461,12 +1514,13 @@ static bool OnPiece(const char *utf8, void *user) {
     CGFloat fs = [NSUserDefaults.standardUserDefaults doubleForKey:@"fontSize"] ?: 21.0;
     TFTCompListViewController *list = [[TFTCompListViewController alloc] initBrowseWithFontSize:fs];
     UINavigationController *n1 = [[UINavigationController alloc] initWithRootViewController:list];
-    n1.tabBarItem = [[UITabBarItem alloc] initWithTitle:TFTL(@"Đội hình", @"Comps") image:[UIImage systemImageNamed:@"square.grid.3x3.fill"] tag:0];
+    n1.tabBarItem = [[UITabBarItem alloc] initWithTitle:TFTL(@"Đội hình", @"Comps") image:[UIImage systemImageNamed:@"square.stack.3d.up.fill"] tag:0];
     CoachViewController *coach = [CoachViewController new];
     UINavigationController *n2 = [[UINavigationController alloc] initWithRootViewController:coach];
-    n2.tabBarItem = [[UITabBarItem alloc] initWithTitle:TFTL(@"HUD & AI", @"HUD & AI") image:[UIImage systemImageNamed:@"brain.head.profile"] tag:1];
+    n2.tabBarItem = [[UITabBarItem alloc] initWithTitle:TFTL(@"HUD & AI", @"HUD & AI") image:[UIImage systemImageNamed:@"wand.and.stars"] tag:1];
     UITabBarController *tabs = [UITabBarController new];
     tabs.viewControllers = @[n1, n2];
+    tabs.tabBar.tintColor = [UIColor colorWithRed:1.0 green:0.80 blue:0.35 alpha:1];
     NSDictionary *attrs = @{NSFontAttributeName: [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold]};
     for (UIViewController *vc in tabs.viewControllers) [vc.tabBarItem setTitleTextAttributes:attrs forState:UIControlStateNormal];
     self.window.rootViewController = tabs;

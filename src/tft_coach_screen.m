@@ -495,8 +495,21 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
 }
 
 - (UIView *)section:(NSString *)title {
+    return [self section:title icon:nil color:nil];
+}
+
+- (UIView *)section:(NSString *)title icon:(NSString *)icon color:(UIColor *)color {
     UILabel *l = [self label:_fs + 1 weight:UIFontWeightHeavy color:UIColor.labelColor];
-    l.text = title;
+    NSMutableAttributedString *a = [NSMutableAttributedString new];
+    if (icon) {
+        UIImageSymbolConfiguration *cfg = [[UIImageSymbolConfiguration configurationWithPointSize:_fs weight:UIImageSymbolWeightBold]
+                                           configurationByApplyingConfiguration:[UIImageSymbolConfiguration configurationWithHierarchicalColor:color ?: UIColor.systemTealColor]];
+        NSTextAttachment *att = [NSTextAttachment textAttachmentWithImage:[UIImage systemImageNamed:icon withConfiguration:cfg]];
+        [a appendAttributedString:[NSAttributedString attributedStringWithAttachment:att]];
+        [a appendAttributedString:[[NSAttributedString alloc] initWithString:@"  "]];
+    }
+    [a appendAttributedString:[[NSAttributedString alloc] initWithString:title]];
+    l.attributedText = a;
     return l;
 }
 
@@ -543,7 +556,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     [_stack addArrangedSubview:card];
 
     // Theo cấp
-    [_stack addArrangedSubview:[self section:TFTL(@"Đội hình theo cấp", @"Board by level")]];
+    [_stack addArrangedSubview:[self section:TFTL(@"Đội hình theo cấp", @"Board by level") icon:@"hexagon.fill" color:[UIColor colorWithRed:1 green:0.8 blue:0.35 alpha:1]]];
     _levelSeg = [[UISegmentedControl alloc] initWithItems:@[@"Lv5", @"Lv6", @"Lv7", @"Lv8", @"Lv9", @"Lv10"]];
     [_levelSeg setTitleTextAttributes:@{NSFontAttributeName: [UIFont systemFontOfSize:MIN(20, _fs - 1) weight:UIFontWeightBold]} forState:UIControlStateNormal];
     [_levelSeg.heightAnchor constraintEqualToConstant:46].active = YES;
@@ -562,16 +575,17 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     _grid.maxSide = 52;
     [_stack addArrangedSubview:_grid];
 
-    [_stack addArrangedSubview:[self section:TFTL(@"Cách đánh ở cấp này", @"How to play this level")]];
+    [_stack addArrangedSubview:[self section:TFTL(@"Cách đánh ở cấp này", @"How to play this level") icon:@"lightbulb.fill" color:[UIColor colorWithRed:1 green:0.9 blue:0.4 alpha:1]]];
     _tips = [self label:MAX(14, _fs - 3) weight:UIFontWeightRegular color:UIColor.labelColor];
     [_stack addArrangedSubview:_tips];
-    [_stack addArrangedSubview:[self section:TFTL(@"Gợi ý theo meta (từ ván của bạn)", @"Meta tips (from your game)")]];
+    [_stack addArrangedSubview:[self section:TFTL(@"Gợi ý theo meta (từ ván của bạn)", @"Meta tips (from your game)") icon:@"scope" color:[UIColor colorWithRed:1 green:0.55 blue:0.3 alpha:1]]];
     _adviceLabel = [self label:MAX(14, _fs - 3) weight:UIFontWeightSemibold color:[UIColor colorWithRed:0.98 green:0.80 blue:0.40 alpha:1]];
     [_stack addArrangedSubview:_adviceLabel];
 
     UIButtonConfiguration *ac = [UIButtonConfiguration filledButtonConfiguration];
     ac.cornerStyle = UIButtonConfigurationCornerStyleLarge;
-    ac.image = [UIImage systemImageNamed:@"brain.head.profile"];
+    ac.image = [UIImage systemImageNamed:@"wand.and.stars"];
+    ac.baseBackgroundColor = [UIColor colorWithRed:0.42 green:0.30 blue:0.95 alpha:1];
     ac.imagePadding = 8;
     ac.contentInsets = NSDirectionalEdgeInsetsMake(14, 12, 14, 12);
     _aiButton = [UIButton buttonWithConfiguration:ac primaryAction:nil];
@@ -580,13 +594,13 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     _aiText = [self label:MAX(14, _fs - 3) weight:UIFontWeightMedium color:UIColor.systemBlueColor];
     [_stack addArrangedSubview:_aiText];
 
-    [_stack addArrangedSubview:[self section:TFTL(@"Lõi gợi ý", @"Recommended augments")]];
+    [_stack addArrangedSubview:[self section:TFTL(@"Lõi gợi ý", @"Recommended augments") icon:@"sparkles" color:[UIColor colorWithRed:0.7 green:0.55 blue:1 alpha:1]]];
     _augBox = [UIStackView new];
     _augBox.axis = UILayoutConstraintAxisVertical;
     _augBox.spacing = 8;
     [_stack addArrangedSubview:_augBox];
 
-    [_stack addArrangedSubview:[self section:TFTL(@"Trang bị chủ lực", @"Core items")]];
+    [_stack addArrangedSubview:[self section:TFTL(@"Trang bị chủ lực", @"Core items") icon:@"shield.lefthalf.filled" color:[UIColor colorWithRed:0.3 green:0.85 blue:1 alpha:1]]];
     _itemBox = [UIStackView new];
     _itemBox.axis = UILayoutConstraintAxisVertical;
     _itemBox.spacing = 10;
