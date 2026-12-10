@@ -176,10 +176,11 @@ static NSString *const kTweakDecisionPrompt =
         char err[256] = {0};
         tft_engine *e = tft_engine_load(path.fileSystemRepresentation, 99, 2048, err, sizeof err);
         if (!e) e = tft_engine_load(path.fileSystemRepresentation, 0, 2048, err, sizeof err);
+        NSString *errMsg = [NSString stringWithUTF8String:err] ?: @"";
         dispatch_async(dispatch_get_main_queue(), ^{
             self->_engine = e;
             if (!e) {
-                self->_lastDecision = [NSString stringWithFormat:@"Lỗi nạp model: %s", err];
+                self->_lastDecision = [NSString stringWithFormat:@"Lỗi nạp model: %@", errMsg];
             } else if (!tft_hook_has_provider()) {
                 self->_lastDecision = @"Model sẵn sàng · chờ provider hook dữ liệu game.";
             }
