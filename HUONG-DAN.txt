@@ -1,0 +1,23 @@
+TFT COACH - app iPhone chạy model TFT-Qwen3-0.6B (github.com/34306/LLM_TFT)
+==========================================================================
+
+CÀI ĐẶT
+1. Cài TFTCoach-Lite.ipa bằng công cụ ký/cài bạn hay dùng (ESign, Sideloadly, TrollStore...).
+2. Mở app lần đầu, bấm "Tải model (610 MB)". Chỉ tải 1 lần, sau đó app chạy không cần mạng.
+   Giữ app mở, không khoá màn hình khi đang tải.
+   Cách khác: chép file tft-qwen3-0.6b-q8_0.gguf vào app Tệp > Trên iPhone > TFT Coach rồi mở lại app.
+
+DÙNG
+- Bấm "Chế độ" để chọn: Kế hoạch vòng / Kinh tế / Chọn lõi / Ai cầm đồ / Hỏi đáp.
+- Bấm "Mẫu" để xem đúng định dạng, sửa số liệu theo ván của bạn, rồi bấm "HỎI MODEL".
+- Nút A- / A+ ở góc trên bên phải để chỉnh cỡ chữ.
+- Kết quả JSON được dịch sang tiếng Việt dễ đọc. Nút "Chép bản gốc" để lấy JSON nguyên bản.
+
+LƯU Ý
+- Model chỉ biết TFT Set 19 (patch 19.1). Phần chọn carry, ghép đồ và hỏi đáp kiến thức hay sai.
+- Cần iOS 15 trở lên. Chạy bằng GPU (Metal); máy cũ không hỗ trợ sẽ tự chuyển sang CPU (chậm hơn).
+
+THƯ MỤC NÀY
+- TFTCoach-Lite.ipa  : file cài đặt.
+- TFTCoach-source.zip: mã nguồn app + cách build lại trên Linux (không cần Mac).
+Xoá cả thư mục TFTCoach là sạch.

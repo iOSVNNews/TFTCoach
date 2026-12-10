@@ -1,0 +1,11 @@
+out/
+dl/
+sdks/
+llama.cpp/
+llama-ios/
+*.o
+*.ipa
+*.dylib
+*.zip
+tft_test_state.json
+.DS_Store

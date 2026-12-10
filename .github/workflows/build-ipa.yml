@@ -1,0 +1,109 @@
+name: Build TFTCoach IPA
+
+on:
+  push:
+    branches: [ main, master ]
+  workflow_dispatch:
+
+jobs:
+  build-ios:
+    runs-on: macos-15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Run C++17 unit tests
+        run: |
+          mkdir -p out
+          clang++ -std=c++17 -Wall -Wextra -Isrc \
+            src/tft_predictor.cpp src/tft_hook_bridge.cpp src/tft_comp_advisor.cpp \
+            test/test_predictor.cpp -o out/test_predictor
+          ./out/test_predictor
+
+      - name: Install build tools (cmake, ninja, pillow)
+        run: |
+          brew install cmake ninja
+          python3 -m pip install --upgrade pip pillow
+
+      - name: Checkout llama.cpp at b0a74d5
+        run: |
+          git init llama.cpp
+          git -C llama.cpp fetch --depth 1 https://github.com/ggml-org/llama.cpp.git b0a74d5
+          git -C llama.cpp checkout FETCH_HEAD
+
+      - name: Build llama.cpp static libraries for iOS arm64
+        run: |
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          echo "Using iOS SDK: $SDK"
+          cmake -S llama.cpp -B llama-ios -G Ninja \
+            -DCMAKE_SYSTEM_NAME=iOS \
+            -DCMAKE_OSX_ARCHITECTURES=arm64 \
+            -DCMAKE_OSX_DEPLOYMENT_TARGET=15.0 \
+            -DCMAKE_OSX_SYSROOT="$SDK" \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DBUILD_SHARED_LIBS=OFF \
+            -DGGML_METAL=ON \
+            -DGGML_METAL_EMBED_LIBRARY=ON \
+            -DGGML_NATIVE=OFF \
+            -DGGML_OPENMP=OFF \
+            -DGGML_BLAS=OFF \
+            -DLLAMA_CURL=OFF \
+            -DLLAMA_OPENSSL=OFF \
+            -DLLAMA_BUILD_TESTS=OFF \
+            -DLLAMA_BUILD_EXAMPLES=OFF \
+            -DLLAMA_BUILD_TOOLS=OFF \
+            -DLLAMA_BUILD_SERVER=OFF \
+            -DLLAMA_BUILD_COMMON=OFF
+          ninja -C llama-ios llama
+
+      - name: Compile and link TFTCoach app & tweak dylib
+        run: |
+          SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
+          mkdir -p out
+          T="-arch arm64 -isysroot $SDK -miphoneos-version-min=15.0"
+          I="-Isrc -Illama.cpp/include -Illama.cpp/ggml/include"
+
+          xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/main.m             -o out/main.o
+          xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_hud_overlay.m  -o out/tft_hud_overlay.o
+          xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_pip_overlay.m  -o out/tft_pip_overlay.o
+          xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_tweak_entry.m  -o out/tft_tweak_entry.o
+          xcrun --sdk iphoneos clang++ $T $I -std=c++17 -O2 -c src/tft_engine.cpp       -o out/tft_engine.o
+          xcrun --sdk iphoneos clang++ $T $I -std=c++17 -O2 -c src/tft_predictor.cpp    -o out/tft_predictor.o
+          xcrun --sdk iphoneos clang++ $T $I -std=c++17 -O2 -c src/tft_hook_bridge.cpp  -o out/tft_hook_bridge.o
+          xcrun --sdk iphoneos clang++ $T $I -std=c++17 -O2 -c src/tft_comp_advisor.cpp -o out/tft_comp_advisor.o
+
+          LLAMA_LIBS="llama-ios/src/libllama.a llama-ios/ggml/src/libggml.a llama-ios/ggml/src/ggml-metal/libggml-metal.a llama-ios/ggml/src/libggml-cpu.a llama-ios/ggml/src/libggml-base.a"
+
+          xcrun --sdk iphoneos clang++ $T -Wl,-dead_strip \
+            out/main.o out/tft_hud_overlay.o out/tft_pip_overlay.o \
+            out/tft_engine.o out/tft_predictor.o out/tft_hook_bridge.o out/tft_comp_advisor.o \
+            $LLAMA_LIBS \
+            -framework UIKit -framework Foundation -framework Metal -framework MetalKit -framework Accelerate \
+            -framework CoreGraphics -framework QuartzCore -framework AVFoundation -framework AVKit \
+            -framework CoreMedia -framework CoreVideo -framework UserNotifications \
+            -o out/TFTCoach
+          codesign --force --sign - out/TFTCoach
+
+          xcrun --sdk iphoneos clang++ $T -shared -Wl,-dead_strip \
+            out/tft_tweak_entry.o out/tft_hud_overlay.o \
+            out/tft_engine.o out/tft_predictor.o out/tft_hook_bridge.o out/tft_comp_advisor.o \
+            $LLAMA_LIBS \
+            -framework UIKit -framework Foundation -framework Metal -framework MetalKit -framework Accelerate \
+            -framework CoreGraphics -framework QuartzCore \
+            -Wl,-install_name,@rpath/TFTCoachTweak.dylib \
+            -o out/TFTCoachTweak.dylib
+          codesign --force --sign - out/TFTCoachTweak.dylib
+
+      - name: Package TFTCoach-Lite.ipa
+        run: |
+          python3 package.py
+          ls -lh out/ipa/ out/TFTCoachTweak.dylib
+
+      - name: Upload build artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: tftcoach-ios-build
+          path: |
+            out/ipa/TFTCoach-Lite.ipa
+            out/TFTCoachTweak.dylib
+            out/ipa/icon-preview.png
