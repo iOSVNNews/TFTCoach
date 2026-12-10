@@ -116,6 +116,9 @@ NSString *TFTLevelPrompt(TFTMetaComp *comp, TFTCompGuide *guide, NSInteger L) {
         for (NSUInteger i = 0; i < MIN(guide.augments.count, 5); i++) [a addObject:guide.augments[i].name];
         [p appendFormat:@"Lõi gợi ý: %@.\n", [a componentsJoinedByString:@", "]];
     }
+    NSMutableArray *ul = [NSMutableArray array];
+    for (TFTMetaUnit *u in comp.units) if (u.unlock.length) [ul addObject:[NSString stringWithFormat:@"%@ (%@)", u.name, u.unlock]];
+    if (ul.count) [p appendFormat:@"Tướng cần mở khoá: %@.\n", [ul componentsJoinedByString:@"; "]];
     NSString *cz = CarouselText(comp, 4);
     if (cz.length) [p appendFormat:@"Đi chợ ưu tiên đồ thành phần: %@.\n", cz];
     NSArray *adv = TFTMetaAdvice(comp, guide, L, TFTGlobalInputText ?: @"");
@@ -596,6 +599,8 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     UIStackView *_augBox;
     UIStackView *_itemBox;
     UIStackView *_roundBox;
+    UIStackView *_unlockBox;
+    UIView *_unlockTitle;
     UIStackView *_carouselBox;
     UILabel *_noteLabel;
     BOOL _aiBusy;
@@ -718,6 +723,13 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     [_stack addArrangedSubview:_aiButton];
     _aiText = [self label:MAX(14, _fs - 3) weight:UIFontWeightMedium color:UIColor.systemBlueColor];
     [_stack addArrangedSubview:_aiText];
+
+    _unlockTitle = [self section:TFTL(@"Mở khoá tướng", @"Champion unlocks") icon:@"lock.open.fill" color:[UIColor colorWithRed:0.4 green:0.9 blue:0.6 alpha:1]];
+    [_stack addArrangedSubview:_unlockTitle];
+    _unlockBox = [UIStackView new];
+    _unlockBox.axis = UILayoutConstraintAxisVertical;
+    _unlockBox.spacing = 10;
+    [_stack addArrangedSubview:_unlockBox];
 
     [_stack addArrangedSubview:[self section:TFTL(@"Lộ trình theo vòng", @"Round-by-round plan") icon:@"timeline.selection" color:[UIColor colorWithRed:0.4 green:0.85 blue:1 alpha:1]]];
     _roundBox = [UIStackView new];
@@ -874,40 +886,156 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     }
 }
 
+static UIColor *RarityColor(NSString *r) {
+    if ([r isEqualToString:@"Prismatic"]) return [UIColor colorWithRed:0.80 green:0.55 blue:1.00 alpha:1];
+    if ([r isEqualToString:@"Gold"]) return [UIColor colorWithRed:0.98 green:0.76 blue:0.30 alpha:1];
+    if ([r isEqualToString:@"Silver"]) return [UIColor colorWithRed:0.76 green:0.80 blue:0.86 alpha:1];
+    return [UIColor colorWithWhite:0.6 alpha:1];
+}
+
+static NSString *RarityName(NSString *r) {
+    if ([r isEqualToString:@"Prismatic"]) return TFTL(@"Kim cương", @"Prismatic");
+    if ([r isEqualToString:@"Gold"]) return TFTL(@"Vàng", @"Gold");
+    if ([r isEqualToString:@"Silver"]) return TFTL(@"Bạc", @"Silver");
+    return TFTL(@"Khác", @"Other");
+}
+
+- (UIView *)pill:(NSString *)text color:(UIColor *)c {
+    UILabel *l = [UILabel new];
+    l.text = [NSString stringWithFormat:@"  %@  ", text];
+    l.font = TFTRoundedFont(12, UIFontWeightHeavy);
+    l.textColor = [UIColor colorWithRed:0.06 green:0.07 blue:0.1 alpha:1];
+    l.backgroundColor = c;
+    l.layer.cornerRadius = 9;
+    l.clipsToBounds = YES;
+    [l.heightAnchor constraintEqualToConstant:18].active = YES;
+    [l setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    return l;
+}
+
+- (UIView *)augmentRow:(TFTMetaItem *)a general:(BOOL)general {
+    UIColor *rc = RarityColor(a.rarity);
+    UIImageView *iv = [UIImageView new];
+    iv.contentMode = UIViewContentModeScaleAspectFit;
+    iv.layer.cornerRadius = 12;
+    iv.layer.cornerCurve = kCACornerCurveContinuous;
+    iv.layer.borderWidth = 1.5;
+    iv.layer.borderColor = [rc colorWithAlphaComponent:0.9].CGColor;
+    iv.clipsToBounds = YES;
+    iv.backgroundColor = [UIColor colorWithRed:0.08 green:0.09 blue:0.13 alpha:1];
+    [iv.widthAnchor constraintEqualToConstant:48].active = YES;
+    [iv.heightAnchor constraintEqualToConstant:48].active = YES;
+    [TFTImageLoader loadURL:a.imageURL into:iv];
+
+    UILabel *name = [self label:MAX(15, _fs - 2) weight:UIFontWeightBold color:UIColor.labelColor];
+    name.text = a.name;
+    name.numberOfLines = 1;
+    name.adjustsFontSizeToFitWidth = YES;
+    name.minimumScaleFactor = 0.75;
+    NSMutableArray *tags = [NSMutableArray arrayWithObject:[self pill:RarityName(a.rarity) color:rc]];
+    if (a.tier.length) [tags addObject:[self pill:a.tier color:TFTTierColor(a.tier)]];
+    if (general) [tags addObject:[self pill:TFTL(@"Chung", @"General") color:[UIColor colorWithWhite:0.45 alpha:1]]];
+    [tags addObject:[UIView new]];
+    UIStackView *tagRow = [[UIStackView alloc] initWithArrangedSubviews:tags];
+    tagRow.spacing = 6;
+    UILabel *desc = [self label:MAX(13, _fs - 5) weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
+    desc.text = a.desc.length ? a.desc : TFTL(@"(chưa có mô tả)", @"(no description)");
+    desc.numberOfLines = 0;
+    UIStackView *txt = [[UIStackView alloc] initWithArrangedSubviews:@[name, tagRow, desc]];
+    txt.axis = UILayoutConstraintAxisVertical;
+    txt.spacing = 4;
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[iv, txt]];
+    row.spacing = 12;
+    row.alignment = UIStackViewAlignmentTop;
+    UIView *card = [UIView new];
+    card.backgroundColor = [UIColor colorWithRed:0.09 green:0.10 blue:0.15 alpha:1];
+    card.layer.cornerRadius = 14;
+    card.layer.cornerCurve = kCACornerCurveContinuous;
+    card.layer.borderWidth = 1;
+    card.layer.borderColor = [rc colorWithAlphaComponent:0.22].CGColor;
+    row.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:row];
+    [NSLayoutConstraint activateConstraints:@[
+        [row.topAnchor constraintEqualToAnchor:card.topAnchor constant:10],
+        [row.bottomAnchor constraintEqualToAnchor:card.bottomAnchor constant:-10],
+        [row.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:10],
+        [row.trailingAnchor constraintEqualToAnchor:card.trailingAnchor constant:-10],
+    ]];
+    return card;
+}
+
+// Lõi chia theo bậc Kim cương / Vàng / Bạc: lõi hợp đội trước, thiếu thì bổ sung lõi mạnh chung.
 - (void)buildAugments {
     for (UIView *v in _augBox.arrangedSubviews) { [_augBox removeArrangedSubview:v]; [v removeFromSuperview]; }
-    NSArray *augs = _guide.augments;
-    if (!augs.count) {
+    NSMutableDictionary<NSString *, NSMutableArray *> *groups = [NSMutableDictionary dictionary];
+    NSMutableSet *seen = [NSMutableSet set];
+    for (TFTMetaItem *a in _guide.augments) {
+        NSString *r = a.rarity.length ? a.rarity : @"Other";
+        if (!groups[r]) groups[r] = [NSMutableArray array];
+        [groups[r] addObject:@[a, @NO]];
+        [seen addObject:a.key.lowercaseString ?: @""];
+    }
+    for (TFTMetaItem *a in _guide.generalAugments) {
+        NSString *r = a.rarity.length ? a.rarity : @"Other";
+        if ([seen containsObject:a.key.lowercaseString ?: @""]) continue;
+        if (!groups[r]) groups[r] = [NSMutableArray array];
+        if (groups[r].count >= 4) continue;
+        [groups[r] addObject:@[a, @YES]];
+    }
+    BOOL any = NO;
+    for (NSString *r in @[@"Prismatic", @"Gold", @"Silver", @"Other"]) {
+        NSArray *list = groups[r];
+        if (!list.count) continue;
+        any = YES;
+        UILabel *h = [self label:MAX(14, _fs - 3) weight:UIFontWeightHeavy color:RarityColor(r)];
+        h.text = [RarityName(r) uppercaseString];
+        [_augBox addArrangedSubview:h];
+        for (NSArray *pair in list) [_augBox addArrangedSubview:[self augmentRow:pair[0] general:[pair[1] boolValue]]];
+    }
+    if (!any) {
         UILabel *l = [self label:MAX(14, _fs - 4) weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
         l.text = TFTL(@"Chưa có dữ liệu lõi cho đội này.", @"No augment data for this comp yet.");
         [_augBox addArrangedSubview:l];
-        return;
     }
-    for (NSUInteger i = 0; i < MIN(augs.count, 8); i++) {
-        TFTMetaItem *a = augs[i];
-        UIImageView *iv = [UIImageView new];
-        iv.contentMode = UIViewContentModeScaleAspectFit;
-        iv.layer.cornerRadius = 8;
-        iv.clipsToBounds = YES;
-        iv.backgroundColor = [UIColor colorWithWhite:0.15 alpha:1];
-        [iv.widthAnchor constraintEqualToConstant:46].active = YES;
-        [iv.heightAnchor constraintEqualToConstant:46].active = YES;
-        [TFTImageLoader loadURL:a.imageURL into:iv];
-        UILabel *name = [self label:MAX(15, _fs - 3) weight:UIFontWeightBold color:UIColor.labelColor];
-        name.text = a.tier.length ? [NSString stringWithFormat:@"%@  [%@]", a.name, a.tier] : a.name;
-        UILabel *desc = [self label:MAX(12, _fs - 7) weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
-        NSString *d = [a.desc stringByReplacingOccurrencesOfString:@"<br>" withString:@" "];
-        NSRegularExpression *tags = [NSRegularExpression regularExpressionWithPattern:@"<[^>]+>" options:0 error:nil];
-        d = [tags stringByReplacingMatchesInString:d ?: @"" options:0 range:NSMakeRange(0, d.length) withTemplate:@"?"];
-        desc.text = d;
-        desc.numberOfLines = 3;
-        UIStackView *txt = [[UIStackView alloc] initWithArrangedSubviews:@[name, desc]];
-        txt.axis = UILayoutConstraintAxisVertical;
-        txt.spacing = 2;
-        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[iv, txt]];
-        row.spacing = 10;
+    [self buildUnlocks];
+}
+
+// Mở khoá tướng: tướng trong đội có điều kiện mở khoá.
+- (void)buildUnlocks {
+    for (UIView *v in _unlockBox.arrangedSubviews) { [_unlockBox removeArrangedSubview:v]; [v removeFromSuperview]; }
+    NSMutableArray *units = [NSMutableArray array];
+    NSMutableSet *seen = [NSMutableSet set];
+    NSMutableArray *all = [NSMutableArray arrayWithArray:_comp.units ?: @[]];
+    for (NSNumber *L in @[@5, @6, @7, @8, @9, @10]) [all addObjectsFromArray:[_guide boardForLevel:L.integerValue]];
+    for (TFTMetaUnit *u in all) {
+        if (!u.unlock.length || [seen containsObject:u.name]) continue;
+        [seen addObject:u.name];
+        [units addObject:u];
+    }
+    _unlockTitle.hidden = units.count == 0;
+    _unlockBox.hidden = units.count == 0;
+    for (TFTMetaUnit *u in units) {
+        UIImageView *por = [UIImageView new];
+        por.contentMode = UIViewContentModeScaleAspectFill;
+        por.clipsToBounds = YES;
+        por.layer.cornerRadius = 10;
+        por.layer.cornerCurve = kCACornerCurveContinuous;
+        por.layer.borderWidth = 2;
+        por.layer.borderColor = TFTCostColor(u.cost).CGColor;
+        [por.widthAnchor constraintEqualToConstant:44].active = YES;
+        [por.heightAnchor constraintEqualToConstant:44].active = YES;
+        [TFTImageLoader loadURL:u.imageURL into:por];
+        UILabel *name = [self label:MAX(15, _fs - 2) weight:UIFontWeightBold color:UIColor.labelColor];
+        name.text = u.name;
+        UILabel *cond = [self label:MAX(13, _fs - 5) weight:UIFontWeightRegular color:UIColor.secondaryLabelColor];
+        cond.text = u.unlock;
+        UIStackView *col = [[UIStackView alloc] initWithArrangedSubviews:@[name, cond]];
+        col.axis = UILayoutConstraintAxisVertical;
+        col.spacing = 2;
+        UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[por, col]];
+        row.spacing = 12;
         row.alignment = UIStackViewAlignmentTop;
-        [_augBox addArrangedSubview:row];
+        [_unlockBox addArrangedSubview:row];
     }
 }
 

@@ -313,11 +313,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         _raw = [NSMutableString string];
         _scalable = [NSMutableArray array];
         NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
-        if (![ud boolForKey:@"fontMigrated2"]) {
-            if ([ud doubleForKey:@"fontSize"] >= 20.5) [ud setDouble:18.0 forKey:@"fontSize"];
-            [ud setBool:YES forKey:@"fontMigrated2"];
-        }
-        _fontSize = [ud doubleForKey:@"fontSize"] ?: 18.0;
+        _fontSize = 17.0;   // cỡ chữ cố định, gọn gàng
         _mode = (TFTMode)[ud integerForKey:@"mode"];
         if (_mode < 0 || _mode >= TFTModeCount) _mode = TFTModePlan;
         _gridButtons = [NSMutableArray array];
@@ -427,18 +423,12 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     self.navigationItem.title = @"TFT Coach";
     self.view.backgroundColor = UIColor.systemBackgroundColor;
 
-    UIBarButtonItem *smaller = [[UIBarButtonItem alloc] initWithTitle:@"A−" style:UIBarButtonItemStylePlain target:self action:@selector(fontSmaller)];
-    UIBarButtonItem *bigger = [[UIBarButtonItem alloc] initWithTitle:@"A+" style:UIBarButtonItemStylePlain target:self action:@selector(fontBigger)];
-    UIFont *barFont = [UIFont systemFontOfSize:22 weight:UIFontWeightBold];
-    for (UIBarButtonItem *it in @[smaller, bigger]) {
-        [it setTitleTextAttributes:@{NSFontAttributeName: barFont} forState:UIControlStateNormal];
-        [it setTitleTextAttributes:@{NSFontAttributeName: barFont} forState:UIControlStateHighlighted];
-    }
-    self.navigationItem.rightBarButtonItems = @[bigger, smaller];
-    UIBarButtonItem *info = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"info.circle.fill"] style:UIBarButtonItemStylePlain target:self action:@selector(showInfo)];
+    UIFont *barFont = TFTRoundedFont(17, UIFontWeightBold);
+    UIBarButtonItem *info = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"info.circle"] style:UIBarButtonItemStylePlain target:self action:@selector(showInfo)];
     UIBarButtonItem *lang = [[UIBarButtonItem alloc] initWithTitle:TFTL(@"EN", @"VI") style:UIBarButtonItemStylePlain target:self action:@selector(toggleLanguage)];
     [lang setTitleTextAttributes:@{NSFontAttributeName: barFont} forState:UIControlStateNormal];
-    self.navigationItem.leftBarButtonItems = @[info, lang];
+    self.navigationItem.leftBarButtonItem = info;
+    self.navigationItem.rightBarButtonItem = lang;
 
     _scroll = [UIScrollView new];
     _scroll.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1718,7 +1708,7 @@ static bool OnPiece(const char *utf8, void *user) {
 // Tab 1: đội hình meta (như lolchess.gg). Tab 2: HUD, kinh tế, hỏi AI.
 - (void)buildUI {
     for (UIView *v in self.window.subviews.copy) if ([v isKindOfClass:[TFTFloatingBubble class]]) [v removeFromSuperview];
-    CGFloat fs = [NSUserDefaults.standardUserDefaults doubleForKey:@"fontSize"] ?: 18.0;
+    CGFloat fs = 17.0;
     TFTCompListViewController *list = [[TFTCompListViewController alloc] initBrowseWithFontSize:fs];
     UINavigationController *n1 = [[UINavigationController alloc] initWithRootViewController:list];
     n1.tabBarItem = [[UITabBarItem alloc] initWithTitle:TFTL(@"Đội hình", @"Comps") image:[UIImage systemImageNamed:@"hexagon.fill"] tag:0];
@@ -1732,6 +1722,13 @@ static bool OnPiece(const char *utf8, void *user) {
     [tabApp configureWithDefaultBackground];
     tabApp.backgroundEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark];
     tabs.tabBar.standardAppearance = tabApp;
+    UINavigationBarAppearance *navApp = [UINavigationBarAppearance new];
+    [navApp configureWithDefaultBackground];
+    navApp.backgroundEffect = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemChromeMaterialDark];
+    navApp.titleTextAttributes = @{NSFontAttributeName: TFTRoundedFont(17, UIFontWeightBold), NSForegroundColorAttributeName: UIColor.whiteColor};
+    UINavigationBar.appearance.standardAppearance = navApp;
+    UINavigationBar.appearance.scrollEdgeAppearance = navApp;
+    UINavigationBar.appearance.tintColor = [UIColor colorWithRed:1.0 green:0.80 blue:0.35 alpha:1];
     if (@available(iOS 15.0, *)) tabs.tabBar.scrollEdgeAppearance = tabApp;
     NSDictionary *attrs = @{NSFontAttributeName: [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold]};
     for (UIViewController *vc in tabs.viewControllers) [vc.tabBarItem setTitleTextAttributes:attrs forState:UIControlStateNormal];

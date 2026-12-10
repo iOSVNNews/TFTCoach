@@ -27,6 +27,100 @@ static NSString *PrettyKey(NSString *k) {
     return [s stringByReplacingOccurrencesOfString:@"_" withString:@" "];
 }
 
+
+// Điền số vào mô tả lõi: <TFTCurveTable row="X" format="percent"/> → giá trị thật từ curveValues/effects.
+static NSString *NumText(id v, BOOL percent) {
+    if ([v isKindOfClass:[NSNumber class]]) {
+        double d = [v doubleValue];
+        if (percent && fabs(d) <= 5) d *= 100;
+        NSString *t = (fabs(d - round(d)) < 0.01) ? [NSString stringWithFormat:@"%.0f", d] : [NSString stringWithFormat:@"%.1f", d];
+        return percent ? [t stringByAppendingString:@"%"] : t;
+    }
+    if ([v isKindOfClass:[NSArray class]]) {
+        NSMutableArray *parts = [NSMutableArray array];
+        NSMutableSet *seen = [NSMutableSet set];
+        for (id x in (NSArray *)v) {
+            NSString *t = NumText(x, percent);
+            if (t.length && ![seen containsObject:t]) { [seen addObject:t]; [parts addObject:t]; }
+        }
+        return [parts componentsJoinedByString:@"/"];
+    }
+    if ([v isKindOfClass:[NSDictionary class]]) {
+        for (NSString *k in @[@"value", @"values", @"Value", @"Values", @"1", @"0"]) if (((NSDictionary *)v)[k]) return NumText(((NSDictionary *)v)[k], percent);
+        id first = [((NSDictionary *)v).allValues firstObject];
+        return first ? NumText(first, percent) : @"";
+    }
+    if ([v isKindOfClass:[NSString class]]) return v;
+    return @"";
+}
+
+static id FindKeyCI(NSDictionary *d, NSString *key) {
+    if (![d isKindOfClass:[NSDictionary class]] || !key.length) return nil;
+    if (d[key]) return d[key];
+    for (NSString *k in d) if ([k caseInsensitiveCompare:key] == NSOrderedSame) return d[k];
+    NSString *want = [[key lowercaseString] stringByReplacingOccurrencesOfString:@"_" withString:@""];
+    for (NSString *k in d) if ([[[k lowercaseString] stringByReplacingOccurrencesOfString:@"_" withString:@""] isEqualToString:want]) return d[k];
+    return nil;
+}
+
+NSString *TFTFormatGameText(NSString *raw, NSDictionary *source) {
+    if (!raw.length) return @"";
+    NSMutableString *s = [raw mutableCopy];
+    NSRegularExpression *curve = [NSRegularExpression regularExpressionWithPattern:@"<TFTCurveTable([^>]*)/?>" options:NSRegularExpressionCaseInsensitive error:nil];
+    NSRegularExpression *attr = [NSRegularExpression regularExpressionWithPattern:@"(\\w+)=\"([^\"]*)\"" options:0 error:nil];
+    NSArray *matches = [curve matchesInString:s options:0 range:NSMakeRange(0, s.length)];
+    for (NSTextCheckingResult *m in matches.reverseObjectEnumerator) {
+        NSString *attrs = [s substringWithRange:[m rangeAtIndex:1]];
+        NSString *row = @"", *format = @"";
+        for (NSTextCheckingResult *a in [attr matchesInString:attrs options:0 range:NSMakeRange(0, attrs.length)]) {
+            NSString *k = [attrs substringWithRange:[a rangeAtIndex:1]].lowercaseString, *v = [attrs substringWithRange:[a rangeAtIndex:2]];
+            if ([k isEqualToString:@"row"]) row = v; else if ([k isEqualToString:@"format"]) format = v;
+        }
+        id val = FindKeyCI(source[@"curveValues"], row) ?: FindKeyCI(source[@"effects"], row) ?: FindKeyCI(source[@"variables"], row);
+        NSString *t = NumText(val, [format.lowercaseString containsString:@"percent"]);
+        [s replaceCharactersInRange:m.range withString:t.length ? t : @"?"];
+    }
+    NSString *out = [s stringByReplacingOccurrencesOfString:@"<br>" withString:@" "];
+    out = [out stringByReplacingOccurrencesOfString:@"<br/>" withString:@" "];
+    out = [[NSRegularExpression regularExpressionWithPattern:@"<[^>]+>" options:0 error:nil] stringByReplacingMatchesInString:out options:0 range:NSMakeRange(0, out.length) withTemplate:@""];
+    out = [[NSRegularExpression regularExpressionWithPattern:@"%i:[A-Za-z]+%" options:0 error:nil] stringByReplacingMatchesInString:out options:0 range:NSMakeRange(0, out.length) withTemplate:@""];
+    out = [[NSRegularExpression regularExpressionWithPattern:@"\\s{2,}" options:0 error:nil] stringByReplacingMatchesInString:out options:0 range:NSMakeRange(0, out.length) withTemplate:@" "];
+    return [out stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+}
+
+// Điều kiện mở khoá tướng: tìm mọi trường có chữ "unlock" trong dữ liệu tướng.
+static NSString *UnlockText(NSDictionary *d) {
+    if (![d isKindOfClass:[NSDictionary class]]) return @"";
+    for (NSString *k in d) {
+        if ([k.lowercaseString rangeOfString:@"unlock"].location == NSNotFound) continue;
+        id v = d[k];
+        NSString *t = @"";
+        if ([v isKindOfClass:[NSString class]]) t = v;
+        else if ([v isKindOfClass:[NSDictionary class]]) {
+            for (NSString *kk in @[@"desc", @"description", @"text", @"name", @"condition", @"tooltip"]) {
+                id x = FindKeyCI(v, kk);
+                if ([x isKindOfClass:[NSString class]] && [x length]) { t = x; break; }
+            }
+            if (!t.length) t = TFTFormatGameText(Str(FindKeyCI(v, @"desc")), v);
+            else t = TFTFormatGameText(t, v);
+        } else if ([v isKindOfClass:[NSArray class]]) {
+            NSMutableArray *parts = [NSMutableArray array];
+            for (id x in (NSArray *)v) {
+                if ([x isKindOfClass:[NSString class]]) [parts addObject:x];
+                else if ([x isKindOfClass:[NSDictionary class]]) {
+                    NSString *xs = Str(FindKeyCI(x, @"desc")) ?: @"";
+                    if (!xs.length) xs = Str(FindKeyCI(x, @"description"));
+                    if (xs.length) [parts addObject:TFTFormatGameText(xs, x)];
+                }
+            }
+            t = [parts componentsJoinedByString:@" · "];
+        }
+        t = TFTFormatGameText(t, d);
+        if (t.length > 3 && ![t.lowercaseString isEqualToString:@"true"] && ![t.lowercaseString isEqualToString:@"false"]) return t;
+    }
+    return @"";
+}
+
 @interface TFTMetaComp ()
 - (tft_roll_style)rollStyle:(int *)target label:(NSString *_Nonnull *_Nonnull)label;
 @end
@@ -37,12 +131,13 @@ static NSString *PrettyKey(NSString *k) {
 - (NSDictionary *)dictionary {
     NSMutableArray *cp = [NSMutableArray array];
     for (TFTMetaItem *c in _components) [cp addObject:[c dictionary]];
-    return @{@"k": _key ?: @"", @"n": _name ?: @"", @"i": _imageURL ?: @"", @"t": _tier ?: @"", @"d": _desc ?: @"", @"cp": cp};
+    return @{@"k": _key ?: @"", @"n": _name ?: @"", @"i": _imageURL ?: @"", @"t": _tier ?: @"", @"d": _desc ?: @"", @"cp": cp,
+             @"ra": _rarity ?: @""};
 }
 + (instancetype)itemFromDictionary:(NSDictionary *)d {
     TFTMetaItem *it = [TFTMetaItem new];
     it.key = Str(d[@"k"]); it.name = Str(d[@"n"]); it.imageURL = Str(d[@"i"]);
-    it.tier = Str(d[@"t"]); it.desc = Str(d[@"d"]);
+    it.tier = Str(d[@"t"]); it.desc = Str(d[@"d"]); it.rarity = Str(d[@"ra"]);
     NSMutableArray *cp = [NSMutableArray array];
     for (id x in Arr(d[@"cp"])) [cp addObject:[TFTMetaItem itemFromDictionary:Dict(x)]];
     it.components = cp;
@@ -56,7 +151,7 @@ static NSString *PrettyKey(NSString *k) {
     NSMutableArray *items = [NSMutableArray array];
     for (TFTMetaItem *it in _items) [items addObject:[it dictionary]];
     return @{@"k": _key ?: @"", @"n": _name ?: @"", @"i": _imageURL ?: @"", @"c": @(_cost), @"s": @(_star), @"it": items,
-             @"p": @(_pos), @"r": _role ?: @""};
+             @"p": @(_pos), @"r": _role ?: @"", @"ul": _unlock ?: @""};
 }
 + (instancetype)unitFromDictionary:(NSDictionary *)d {
     TFTMetaUnit *u = [TFTMetaUnit new];
@@ -64,6 +159,7 @@ static NSString *PrettyKey(NSString *k) {
     u.cost = [d[@"c"] integerValue]; u.star = [d[@"s"] integerValue];
     u.pos = d[@"p"] ? [d[@"p"] integerValue] : -1;
     u.role = Str(d[@"r"]);
+    u.unlock = Str(d[@"ul"]);
     NSMutableArray *items = [NSMutableArray array];
     for (id x in Arr(d[@"it"])) [items addObject:[TFTMetaItem itemFromDictionary:Dict(x)]];
     u.items = items;
@@ -217,7 +313,9 @@ static NSString *PrettyKey(NSString *k) {
     [_timing enumerateKeysAndObjectsUsingBlock:^(NSNumber *k, NSString *v, BOOL *stop) { t[k.stringValue] = v; }];
     NSMutableArray *aug = [NSMutableArray array];
     for (TFTMetaItem *a in _augments) [aug addObject:[a dictionary]];
-    return @{@"id": _compId ?: @"", @"note": _note ?: @"", @"b": b, @"t": t, @"r": @(_rollLevel), @"a": aug,
+    NSMutableArray *gen = [NSMutableArray array];
+    for (TFTMetaItem *a in _generalAugments) [gen addObject:[a dictionary]];
+    return @{@"id": _compId ?: @"", @"note": _note ?: @"", @"b": b, @"t": t, @"r": @(_rollLevel), @"a": aug, @"ga": gen,
              @"f": @(_fetched.timeIntervalSince1970)};
 }
 + (instancetype)guideFromDictionary:(NSDictionary *)d {
@@ -235,6 +333,9 @@ static NSString *PrettyKey(NSString *k) {
     NSMutableArray *aug = [NSMutableArray array];
     for (id x in Arr(d[@"a"])) [aug addObject:[TFTMetaItem itemFromDictionary:Dict(x)]];
     g.augments = aug;
+    NSMutableArray *gen = [NSMutableArray array];
+    for (id x in Arr(d[@"ga"])) [gen addObject:[TFTMetaItem itemFromDictionary:Dict(x)]];
+    g.generalAugments = gen;
     g.fetched = [NSDate dateWithTimeIntervalSince1970:[d[@"f"] doubleValue]];
     return g;
 }
@@ -337,7 +438,7 @@ static NSString *PrettyKey(NSString *k) {
     _lolchessPatch = Str(root[@"lp"]);
     _metatftPatch = Str(root[@"mp"]);
     if (Str(root[@"ms"]).length) _metatftSet = Str(root[@"ms"]);
-    for (id g in Arr(root[@"guides2"])) {
+    for (id g in Arr(root[@"guides3"])) {
         TFTCompGuide *guide = [TFTCompGuide guideFromDictionary:Dict(g)];
         if (guide) _guides[guide.compId] = guide;
     }
@@ -354,7 +455,7 @@ static NSString *PrettyKey(NSString *k) {
     for (TFTCompGuide *g in _guides.allValues) [guides addObject:[g dictionary]];
     NSDictionary *root = @{@"updated": @(_lastUpdated.timeIntervalSince1970), @"lp": _lolchessPatch ?: @"",
                            @"mp": _metatftPatch ?: @"", @"ms": _metatftSet ?: @"", @"lolchess": l, @"metatft": m,
-                           @"guides2": guides};
+                           @"guides3": guides};
     NSData *data = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
     [data writeToURL:[self cacheURL] atomically:YES];
 }
@@ -500,6 +601,7 @@ static NSString *PrettyKey(NSString *k) {
                 u.cost = [[Arr(ref[@"cost"]) firstObject] integerValue];
                 u.star = [slot[@"star"] integerValue];
                 u.pos = slot[@"index"] ? [slot[@"index"] integerValue] : -1;
+                u.unlock = UnlockText(ref);
                 NSMutableArray *its = [NSMutableArray array];
                 for (id ik in Arr(slot[@"items"])) {
                     NSDictionary *ir = Dict(items[Str(ik)]);
@@ -667,6 +769,7 @@ static NSString *PrettyKey(NSString *k) {
             u.name = unitName(api);
             u.cost = [Dict(unitRef[api])[@"cost"] integerValue];
             u.imageURL = img(@"champions", api);
+            u.unlock = UnlockText(Dict(unitRef[api]));
             NSMutableArray *its = [NSMutableArray array];
             for (id ik in Arr(buildFor[api])) {
                 NSString *ia = Str(ik);
@@ -731,7 +834,7 @@ static NSString *NormName(NSString *n) {
 - (TFTMetaUnit *)copyUnit:(TFTMetaUnit *)u keepItems:(BOOL)items {
     TFTMetaUnit *c = [TFTMetaUnit new];
     c.key = u.key; c.name = u.name; c.imageURL = u.imageURL; c.cost = u.cost; c.star = u.star;
-    c.pos = u.pos; c.role = u.role;
+    c.pos = u.pos; c.role = u.role; c.unlock = u.unlock;
     c.items = items ? u.items : @[];
     return c;
 }
@@ -873,6 +976,7 @@ static BOOL HasTankItem(TFTMetaUnit *u) {
         [aug addObject:a];
     }
     g.augments = [self resolveAugments:aug];
+    g.generalAugments = [self generalAugments];
     g.fetched = [NSDate dateWithTimeIntervalSince1970:0];
     return g;
 }
@@ -891,7 +995,8 @@ static BOOL HasTankItem(TFTMetaUnit *u) {
         NSDictionary *a = Dict(byKey[it.key.lowercaseString]);
         if (!a.count) continue;
         it.name = Str(a[@"name"]);
-        it.desc = Str(a[@"desc"]);
+        it.desc = TFTFormatGameText(Str(a[@"desc"]), a);
+        it.rarity = Str(a[@"rarity"]);
         it.imageURL = [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/augments/%@.png", Str(a[@"apiName"]).lowercaseString];
     }
     return augs;
@@ -993,6 +1098,8 @@ static BOOL HasTankItem(TFTMetaUnit *u) {
             u.imageURL = [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/champions/%@.png", api.lowercaseString];
             u.items = itemsByName[NormName(u.name)] ?: @[];
             u.star = finalBoard ? [starByName[NormName(u.name)] integerValue] : 0;
+            u.unlock = UnlockText(ref);
+            if (!u.unlock.length) for (TFTMetaUnit *cu in comp.units) if ([NormName(cu.name) isEqualToString:NormName(u.name)] && cu.unlock.length) u.unlock = cu.unlock;
             [out addObject:u];
         }
         [out sortUsingComparator:^NSComparisonResult(TFTMetaUnit *a, TFTMetaUnit *b) {
@@ -1053,7 +1160,8 @@ static BOOL HasTankItem(TFTMetaUnit *u) {
         TFTMetaItem *it = [TFTMetaItem new];
         it.key = k;
         it.name = Str(ref[@"name"]).length ? Str(ref[@"name"]) : PrettyKey(k);
-        it.desc = Str(ref[@"desc"]);
+        it.desc = TFTFormatGameText(Str(ref[@"desc"]), ref);
+        it.rarity = Str(ref[@"rarity"]);
         it.tier = Str(Dict(a)[@"tier"]);
         it.imageURL = [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/augments/%@.png", api.lowercaseString];
         [augs addObject:it];
@@ -1061,6 +1169,7 @@ static BOOL HasTankItem(TFTMetaUnit *u) {
 
     [self positionBoards:boards comp:comp];
     TFTCompGuide *g = [TFTCompGuide new];
+    g.generalAugments = [self generalAugments];
     g.compId = comp.compId;
     g.boards = boards;
     g.timing = timing;
@@ -1068,6 +1177,47 @@ static BOOL HasTankItem(TFTMetaUnit *u) {
     g.augments = augs;
     g.fetched = [NSDate date];
     return g;
+}
+
+
+// Lõi mạnh chung theo bậc Bạc / Vàng / Kim cương, đọc từ bảng tra MetaTFT (augmentTiers) nếu có.
+- (NSArray<TFTMetaItem *> *)generalAugments {
+    NSDictionary *tiers = Dict(_lookup[@"augmentTiers"]);
+    NSMutableDictionary *ref = [NSMutableDictionary dictionary];
+    for (id a in Arr(_lookup[@"augments"])) ref[Str(Dict(a)[@"apiName"])] = a;
+    NSMutableArray *out = [NSMutableArray array];
+    for (NSString *rarity in @[@"Prismatic", @"Gold", @"Silver"]) {
+        id node = tiers[rarity];
+        NSMutableArray *ordered = [NSMutableArray array];   // @[api, tier]
+        void (^take)(id, NSString *) = ^(id x, NSString *tier) {
+            NSString *api = [x isKindOfClass:[NSString class]] ? x : (Str(FindKeyCI(x, @"apiName")).length ? Str(FindKeyCI(x, @"apiName")) : Str(FindKeyCI(x, @"id")));
+            NSString *t = tier.length ? tier : Str(FindKeyCI(x, @"tier"));
+            if (api.length) [ordered addObject:@[api, t ?: @""]];
+        };
+        if ([node isKindOfClass:[NSArray class]]) {
+            for (id x in node) take(x, nil);
+        } else if ([node isKindOfClass:[NSDictionary class]]) {
+            NSArray *keys = [[node allKeys] sortedArrayUsingSelector:@selector(compare:)];
+            for (NSString *t in @[@"S", @"A", @"B"]) if ([node[t] isKindOfClass:[NSArray class]]) for (id x in node[t]) take(x, t);
+            if (!ordered.count) for (NSString *k in keys) { id v = node[k]; if ([v isKindOfClass:[NSArray class]]) for (id x in v) take(x, nil); }
+        }
+        NSInteger added = 0;
+        for (NSArray *pair in ordered) {
+            if (added >= 4) break;
+            NSDictionary *a = Dict(ref[pair[0]]);
+            if (!a.count) continue;
+            TFTMetaItem *it = [TFTMetaItem new];
+            it.key = [pair[0] hasPrefix:@"DA_"] ? [pair[0] substringFromIndex:3] : pair[0];
+            it.name = Str(a[@"name"]);
+            it.desc = TFTFormatGameText(Str(a[@"desc"]), a);
+            it.rarity = Str(a[@"rarity"]).length ? Str(a[@"rarity"]) : rarity;
+            it.tier = pair[1];
+            it.imageURL = [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/augments/%@.png", [pair[0] lowercaseString]];
+            [out addObject:it];
+            added++;
+        }
+    }
+    return out;
 }
 
 @end

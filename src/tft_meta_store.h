@@ -14,6 +14,7 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 @property (nonatomic, copy) NSString *tier;     // lõi: S/A/B…
 @property (nonatomic, copy) NSString *desc;     // lõi: mô tả ngắn
 @property (nonatomic, copy) NSArray<TFTMetaItem *> *components;  // đồ thành phần (để đi chợ)
+@property (nonatomic, copy) NSString *rarity;   // lõi: "Silver" / "Gold" / "Prismatic"
 - (NSDictionary *)dictionary;
 + (instancetype)itemFromDictionary:(NSDictionary *)d;
 @end
@@ -26,6 +27,7 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 @property (nonatomic) NSInteger star;          // 0 = không rõ
 @property (nonatomic) NSInteger pos;           // ô trên bàn 0…27 (0-6 hàng đầu, 21-27 hàng cuối), -1 = chưa có
 @property (nonatomic, copy) NSString *role;    // "tank" / "fighter" / "assassin" / "carry" / ""
+@property (nonatomic, copy) NSString *unlock;  // điều kiện mở khoá tướng (nếu có)
 @property (nonatomic, copy) NSArray<TFTMetaItem *> *items;
 - (NSDictionary *)dictionary;
 + (instancetype)unitFromDictionary:(NSDictionary *)d;
@@ -66,6 +68,7 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 @property (nonatomic) NSInteger rollLevel;
 @property (nonatomic, copy) NSArray<TFTMetaItem *> *augments;
 @property (nonatomic, strong) NSDate *fetched;
+@property (nonatomic, copy) NSArray<TFTMetaItem *> *generalAugments;   // lõi mạnh chung theo bậc (bổ sung khi đội thiếu)
 - (NSArray<TFTMetaUnit *> *)boardForLevel:(NSInteger)level;
 @end
 
