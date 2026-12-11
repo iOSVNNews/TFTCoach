@@ -799,6 +799,71 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
 
 #pragma mark tftacademy.com
 
+static NSArray<NSString *> *UntranslatedBodies(NSArray<TFTMetaComp *> *comps) {
+    NSMutableOrderedSet *todo = [NSMutableOrderedSet orderedSet];
+    for (TFTMetaComp *c in comps) for (NSString *t in c.tips) {
+        NSRange r = [t rangeOfString:@": "];
+        NSString *body = r.location != NSNotFound ? [t substringFromIndex:NSMaxRange(r)] : t;
+        BOOL have; @synchronized (TransMap()) { have = TransMap()[body] != nil; }
+        if (!have && body.length) [todo addObject:body];
+    }
+    return todo.array;
+}
+
+static void SaveTrans(NSString *en, NSString *vi) {
+    if (!en.length || !vi.length) return;
+    @synchronized (TransMap()) {
+        TransMap()[en] = vi;
+        [NSUserDefaults.standardUserDefaults setObject:[TransMap() copy] forKey:@"acTransVi"];
+    }
+}
+
+// Dịch máy miễn phí (MyMemory) từng câu — dùng khi không có AI trên mạng hoặc AI lỗi.
+- (void)machineTranslate:(NSArray<NSString *> *)list index:(NSUInteger)i done:(void (^)(void))done {
+    if (i >= list.count) { done(); return; }
+    NSString *q = list[i];
+    if (q.length > 480) q = [q substringToIndex:480];
+    NSURLComponents *uc = [NSURLComponents componentsWithString:@"https://api.mymemory.translated.net/get"];
+    uc.queryItems = @[[NSURLQueryItem queryItemWithName:@"q" value:q], [NSURLQueryItem queryItemWithName:@"langpair" value:@"en|vi"]];
+    [[_session dataTaskWithURL:uc.URL completionHandler:^(NSData *d, NSURLResponse *r, NSError *e) {
+        id j = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
+        NSString *vi = Str(Dict(Dict(j)[@"responseData"])[@"translatedText"]);
+        BOOL ok = vi.length && ![vi.uppercaseString containsString:@"MYMEMORY WARNING"] && ![vi.uppercaseString containsString:@"QUERY LENGTH"];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (ok) SaveTrans(list[i], vi);
+            if (!ok && !d) { done(); return; }   // mất mạng: dừng
+            [self machineTranslate:list index:i + 1 done:done];
+        });
+    }] resume];
+}
+
+- (void)translateTipsOfComp:(TFTMetaComp *)comp {
+    if (TFTIsEnglish() || !comp.tips.count) return;
+    NSArray *todo = UntranslatedBodies(@[comp]);
+    if (!todo.count) return;
+    void (^finish)(void) = ^{ [NSNotificationCenter.defaultCenter postNotificationName:TFTMetaStoreDidUpdateNotification object:self]; };
+    if (![TFTCloudAI active]) { [self machineTranslate:todo index:0 done:finish]; return; }
+    [self aiTranslate:todo done:^(BOOL ok) {
+        if (ok) finish();
+        else [self machineTranslate:UntranslatedBodies(@[comp]) index:0 done:finish];
+    }];
+}
+
+- (void)aiTranslate:(NSArray<NSString *> *)chunk done:(void (^)(BOOL ok))done {
+    NSData *js = [NSJSONSerialization dataWithJSONObject:chunk options:0 error:nil];
+    NSString *sys = @"Bạn là người dịch cho game Đấu Trường Chân Lý (TFT) bản tiếng Việt. Dịch tự nhiên, ngắn gọn như người chơi Việt nói. Giữ nguyên tên tướng. Tên tộc/hệ, trang bị, lõi dùng đúng tên tiếng Việt trong game nếu biết. Các từ reroll, roll, level, slam, AD, AP có thể giữ nguyên. Chỉ trả về một mảng JSON các chuỗi đã dịch, đúng thứ tự và đúng số lượng, không thêm chữ nào khác.";
+    NSString *prompt = [@"Dịch mảng sau:\n" stringByAppendingString:[[NSString alloc] initWithData:js encoding:NSUTF8StringEncoding]];
+    [TFTCloudAI generateLongSystem:sys prompt:prompt maxTokens:3000 completion:^(NSString *text, NSString *err) {
+        NSRange a = [text rangeOfString:@"["], b = [text rangeOfString:@"]" options:NSBackwardsSearch];
+        NSArray *out = nil;
+        if (a.location != NSNotFound && b.location != NSNotFound && b.location > a.location)
+            out = [NSJSONSerialization JSONObjectWithData:[[text substringWithRange:NSMakeRange(a.location, b.location - a.location + 1)] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+        BOOL ok = [out isKindOfClass:NSArray.class] && out.count == chunk.count;
+        if (ok) for (NSUInteger i = 0; i < chunk.count; i++) if ([out[i] isKindOfClass:NSString.class]) SaveTrans(chunk[i], out[i]);
+        done(ok);
+    }];
+}
+
 // Dịch mẹo Academy sang tiếng Việt bằng AI đang chọn (chỉ khi dùng AI trên mạng). Mỗi câu dịch một lần rồi lưu.
 - (void)translateTipsIfNeeded {
     if (TFTIsEnglish() || ![TFTCloudAI active] || _translating) return;
@@ -817,27 +882,11 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
 - (void)translateBatch:(NSArray<NSString *> *)all from:(NSUInteger)start {
     if (start >= all.count) { _translating = NO; [NSNotificationCenter.defaultCenter postNotificationName:TFTMetaStoreDidUpdateNotification object:self]; return; }
     NSArray *chunk = [all subarrayWithRange:NSMakeRange(start, MIN(12, all.count - start))];
-    NSData *js = [NSJSONSerialization dataWithJSONObject:chunk options:0 error:nil];
-    NSString *sys = @"Bạn là người dịch cho game Đấu Trường Chân Lý (TFT) bản tiếng Việt. Dịch tự nhiên, ngắn gọn như người chơi Việt nói. Giữ nguyên tên tướng. Tên tộc/hệ, trang bị, lõi dùng đúng tên tiếng Việt trong game nếu biết. Các từ reroll, roll, level, slam, AD, AP có thể giữ nguyên. Chỉ trả về một mảng JSON các chuỗi đã dịch, đúng thứ tự và đúng số lượng, không thêm chữ nào khác.";
-    NSString *prompt = [@"Dịch mảng sau:\n" stringByAppendingString:[[NSString alloc] initWithData:js encoding:NSUTF8StringEncoding]];
-    [TFTCloudAI generateLongSystem:sys prompt:prompt maxTokens:3000 completion:^(NSString *text, NSString *err) {
-        NSRange a = [text rangeOfString:@"["], b = [text rangeOfString:@"]" options:NSBackwardsSearch];
-        NSArray *out = nil;
-        if (a.location != NSNotFound && b.location != NSNotFound && b.location > a.location)
-            out = [NSJSONSerialization JSONObjectWithData:[[text substringWithRange:NSMakeRange(a.location, b.location - a.location + 1)] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
-        if ([out isKindOfClass:NSArray.class] && out.count == chunk.count) {
-            @synchronized (TransMap()) {
-                for (NSUInteger i = 0; i < chunk.count; i++) if ([out[i] isKindOfClass:NSString.class] && [out[i] length]) TransMap()[chunk[i]] = out[i];
-                [NSUserDefaults.standardUserDefaults setObject:[TransMap() copy] forKey:@"acTransVi"];
-            }
-            [self translateBatch:all from:start + chunk.count];
-        } else {
-            self->_translating = NO;   // lỗi: thử lại lần cập nhật sau
-            [NSNotificationCenter.defaultCenter postNotificationName:TFTMetaStoreDidUpdateNotification object:self];
-        }
+    [self aiTranslate:chunk done:^(BOOL ok) {
+        if (ok) { [NSNotificationCenter.defaultCenter postNotificationName:TFTMetaStoreDidUpdateNotification object:self]; [self translateBatch:all from:start + chunk.count]; }
+        else { self->_translating = NO; }
     }];
 }
-
 
 - (NSString *)setNumber {
     NSString *digits = [[_metatftSet ?: @"TFTSet19" componentsSeparatedByCharactersInSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet] componentsJoinedByString:@""];

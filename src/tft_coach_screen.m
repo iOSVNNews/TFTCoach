@@ -723,6 +723,8 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     UIStackView *_carouselBox;
     UILabel *_noteLabel;
     BOOL _aiBusy;
+    UIStackView *_academyTips;
+    UILabel *_academySrc;
 }
 
 - (instancetype)initWithComp:(TFTMetaComp *)comp fontSize:(CGFloat)fontSize level:(NSInteger)level {
@@ -804,39 +806,18 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     [card showComp:_comp];
     [_stack addArrangedSubview:card];
 
-    // Mẹo theo giai đoạn (TFT Academy)
+    // Mẹo theo giai đoạn (TFT Academy) — tự dịch sang tiếng Việt, cập nhật khi dịch xong
     if (_comp.tips.count) {
         [_stack addArrangedSubview:[self section:TFTL(@"Mẹo từng giai đoạn", @"Stage tips") icon:@"sparkles" color:[UIColor colorWithRed:0.55 green:0.75 blue:1 alpha:1]]];
-        for (NSString *t0 in _comp.tips) {
-            NSString *t = TFTLocalizedTip(t0);
-            NSRange c = [t rangeOfString:@": "];
-            UIView *box = [UIView new];
-            box.backgroundColor = [UIColor colorWithRed:0.12 green:0.13 blue:0.18 alpha:1];
-            box.layer.cornerRadius = 14;
-            box.layer.cornerCurve = kCACornerCurveContinuous;
-            UILabel *head = [self label:MAX(15, _fs - 2) weight:UIFontWeightHeavy color:[UIColor colorWithRed:0.55 green:0.75 blue:1 alpha:1]];
-            NSString *stage = c.location != NSNotFound ? [t substringToIndex:c.location] : @"";
-            head.text = stage;
-            UILabel *body = [self label:MAX(15, _fs - 3) weight:UIFontWeightRegular color:UIColor.labelColor];
-            body.text = c.location != NSNotFound ? [t substringFromIndex:NSMaxRange(c)] : t;
-            UIStackView *v = [[UIStackView alloc] initWithArrangedSubviews:@[head, body]];
-            v.axis = UILayoutConstraintAxisVertical;
-            v.spacing = 4;
-            v.translatesAutoresizingMaskIntoConstraints = NO;
-            [box addSubview:v];
-            [NSLayoutConstraint activateConstraints:@[
-                [v.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:14],
-                [v.trailingAnchor constraintEqualToAnchor:box.trailingAnchor constant:-14],
-                [v.topAnchor constraintEqualToAnchor:box.topAnchor constant:12],
-                [v.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-12],
-            ]];
-            [_stack addArrangedSubview:box];
-        }
-        UILabel *src = [self label:12 weight:UIFontWeightRegular color:UIColor.tertiaryLabelColor];
-        BOOL translated = ![TFTLocalizedTip(_comp.tips.firstObject) isEqualToString:_comp.tips.firstObject] || TFTIsEnglish();
-        src.text = translated ? TFTL(@"Nguồn: tftacademy.com (đã dịch sang tiếng Việt).", @"Source: tftacademy.com.")
-                              : TFTL(@"Nguồn: tftacademy.com. Mẹo sẽ tự dịch sang tiếng Việt khi bạn dùng AI trên mạng (Gemini, ChatGPT…).", @"Source: tftacademy.com.");
-        [_stack addArrangedSubview:src];
+        _academyTips = [UIStackView new];
+        _academyTips.axis = UILayoutConstraintAxisVertical;
+        _academyTips.spacing = 10;
+        [_stack addArrangedSubview:_academyTips];
+        _academySrc = [self label:12 weight:UIFontWeightRegular color:UIColor.tertiaryLabelColor];
+        [_stack addArrangedSubview:_academySrc];
+        [self buildAcademyTips];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(buildAcademyTips) name:TFTMetaStoreDidUpdateNotification object:nil];
+        [TFTMetaStore.shared translateTipsOfComp:_comp];
     }
 
     // Theo cấp
@@ -920,6 +901,41 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
         self->_guide = guide;
         [self reloadGuide];
     }];
+}
+
+- (void)buildAcademyTips {
+    if (!_academyTips) return;
+    for (UIView *v in _academyTips.arrangedSubviews) { [_academyTips removeArrangedSubview:v]; [v removeFromSuperview]; }
+    BOOL allVi = YES;
+    for (NSString *t0 in _comp.tips) {
+        NSString *t = TFTLocalizedTip(t0);
+        NSRange c0 = [t0 rangeOfString:@": "];
+        NSString *body0 = c0.location != NSNotFound ? [t0 substringFromIndex:NSMaxRange(c0)] : t0;
+        if ([TFTTranslateText(body0) isEqualToString:body0]) allVi = NO;
+        NSRange c = [t rangeOfString:@": "];
+        UIView *box = [UIView new];
+        box.backgroundColor = [UIColor colorWithRed:0.12 green:0.13 blue:0.18 alpha:1];
+        box.layer.cornerRadius = 14;
+        box.layer.cornerCurve = kCACornerCurveContinuous;
+        UILabel *head = [self label:MAX(15, _fs - 2) weight:UIFontWeightHeavy color:[UIColor colorWithRed:0.55 green:0.75 blue:1 alpha:1]];
+        head.text = c.location != NSNotFound ? [t substringToIndex:c.location] : @"";
+        UILabel *body = [self label:MAX(15, _fs - 3) weight:UIFontWeightRegular color:UIColor.labelColor];
+        body.text = c.location != NSNotFound ? [t substringFromIndex:NSMaxRange(c)] : t;
+        UIStackView *v = [[UIStackView alloc] initWithArrangedSubviews:@[head, body]];
+        v.axis = UILayoutConstraintAxisVertical;
+        v.spacing = 4;
+        v.translatesAutoresizingMaskIntoConstraints = NO;
+        [box addSubview:v];
+        [NSLayoutConstraint activateConstraints:@[
+            [v.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:14],
+            [v.trailingAnchor constraintEqualToAnchor:box.trailingAnchor constant:-14],
+            [v.topAnchor constraintEqualToAnchor:box.topAnchor constant:12],
+            [v.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-12],
+        ]];
+        [_academyTips addArrangedSubview:box];
+    }
+    _academySrc.text = (allVi || TFTIsEnglish()) ? TFTL(@"Nguồn: tftacademy.com", @"Source: tftacademy.com")
+                                                 : TFTL(@"Đang dịch sang tiếng Việt…", @"Translating…");
 }
 
 - (void)closeTapped { [self dismissViewControllerAnimated:YES completion:nil]; }

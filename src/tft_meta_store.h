@@ -128,6 +128,8 @@ NSString *TFTLocalizedTip(NSString *tip);
 - (void)deleteCustomComp:(NSString *)compId;
 // Dịch mẹo Academy sang tiếng Việt bằng AI trên mạng (nếu đang dùng).
 - (void)translateTipsIfNeeded;
+// Dịch ngay mẹo của một đội (khi mở trang đội): AI trên mạng nếu có, không thì dịch máy miễn phí.
+- (void)translateTipsOfComp:(TFTMetaComp *)comp;
 @end
 
 NS_ASSUME_NONNULL_END
