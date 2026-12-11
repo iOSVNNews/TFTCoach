@@ -1,4 +1,5 @@
 #import "tft_coach_screen.h"
+#import "tft_brand.h"
 #import "tft_comp_views.h"
 #import "tft_lang.h"
 
@@ -537,6 +538,16 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     }
     y += chipH + fs * 0.45;
 
+    // Dấu bản quyền (góc phải hàng chip). Bị sửa → báo bản bị sửa đổi.
+    {
+        UIFont *bf = TFTRoundedFont(fs * 0.62, UIFontWeightBold);
+        NSString *tag = [@"© " stringByAppendingString:TFTBrandShort()];
+        CGSize ts = [tag sizeWithAttributes:@{NSFontAttributeName: bf}];
+        if (x + ts.width + 4 <= w - p)
+            [tag drawAtPoint:CGPointMake(w - p - ts.width, p * 0.8 + (chipH - bf.lineHeight) / 2)
+              withAttributes:@{NSFontAttributeName: bf, NSForegroundColorAttributeName: [UIColor colorWithWhite:1 alpha:0.35]}];
+        if (!TFTBrandOK()) { m.alert = @"Bản TFT Coach bị sửa đổi — hãy tải bản gốc"; m.alertColor = UIColor.systemRedColor; m.decision = @""; }
+    }
     // Phần chữ: hiện ĐỦ 100% (tự xuống dòng, tự thu nhỏ chữ cho vừa). Bàn cờ chỉ hiện khi còn chỗ.
     CGFloat textW = w - 2 * p;
     NSMutableArray<NSArray *> *blocks = [NSMutableArray array];   // [chữ, hệ số cỡ, đậm?, màu]

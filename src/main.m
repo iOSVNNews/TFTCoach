@@ -7,6 +7,7 @@
 #import "tft_engine.h"
 #import "tft_coach_screen.h"
 #import "tft_screen_link.h"
+#import "tft_brand.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "tft_comp_views.h"
 #import "tft_lang.h"
@@ -665,6 +666,12 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     _speedLabel = [self sectionLabel:@""];
     _speedLabel.textColor = UIColor.tertiaryLabelColor;
     [_stack addArrangedSubview:_speedLabel];
+    UILabel *brand = [UILabel new];
+    brand.text = TFTBrandOK() ? TFTBrand() : TFTL(@"Bản bị sửa đổi", @"Modified build");
+    brand.font = TFTRoundedFont(13, UIFontWeightSemibold);
+    brand.textColor = [UIColor colorWithWhite:1 alpha:0.35];
+    brand.textAlignment = NSTextAlignmentCenter;
+    [_stack addArrangedSubview:brand];
 
     [self showSelectedComp];
     [self applyAIMode];
@@ -1957,6 +1964,7 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
 }
 
 - (void)runLevelAI:(NSString *)prompt update:(void (^)(NSString *, BOOL))update {
+    if (!TFTBrandOK()) { update(TFTL(@"Bản TFT Coach bị sửa đổi. Hãy tải bản gốc để dùng AI.", @"This TFT Coach build was modified. Install the original to use AI."), YES); return; }
     if (!_engine || _busy) {
         update(_engine ? TFTL(@"AI đang bận, thử lại sau vài giây.", @"AI is busy, try again in a few seconds.")
                        : TFTL(@"Model chưa sẵn sàng. Vào tab “HUD & AI” để tải model.", @"Model not ready. Open the “HUD & AI” tab to load it."), YES);

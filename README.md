@@ -168,6 +168,10 @@ flowchart LR
 - **Tự động:** mỗi lần push lên `main`, [GitHub Actions](.github/workflows/build-ipa.yml) build trên macOS và tạo Release mới có IPA + dylib.
 - **Bằng tay trên Linux (không cần Mac):** xem [BUILD.md](BUILD.md).
 
+## ✦ Bản quyền
+
+TFT Coach © iOSVN. Dấu bản quyền được mã hoá trong app và tự kiểm tra khi chạy; bản bị sửa dấu này sẽ báo *bản bị sửa đổi* và tắt AI. Phần gốc model/engine vẫn ghi công tác giả ở mục Ghi công.
+
 ## ✦ Ghi công
 
 - Model **TFT-Qwen3-0.6B**: [34306/LLM_TFT](https://github.com/34306/LLM_TFT) (Apache-2.0).
