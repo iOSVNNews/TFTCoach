@@ -323,11 +323,8 @@ UIColor *TFTTierColor(NSString *t) {
             [self addSubview:it];
         }
         if (u.unlock.length) {
-            UIImageView *lock = [[UIImageView alloc] initWithImage:[UIImage systemImageNamed:@"lock.fill"]];
-            lock.tintColor = UIColor.whiteColor;
-            lock.backgroundColor = [UIColor colorWithWhite:0 alpha:0.6];
-            lock.contentMode = UIViewContentModeCenter;
-            lock.preferredSymbolConfiguration = [UIImageSymbolConfiguration configurationWithPointSize:MAX(7, side * 0.16) weight:UIImageSymbolWeightBold];
+            UIImageView *lock = [[UIImageView alloc] initWithImage:TFTBadgeIcon(@"lock.fill", [UIColor colorWithRed:0.95 green:0.7 blue:0.25 alpha:1], MAX(12, side * 0.3))];
+            lock.contentMode = UIViewContentModeScaleAspectFit;
             CGFloat ls = MAX(12, side * 0.3);
             lock.frame = CGRectMake(side - ls - 1, 8, ls, ls);
             lock.layer.cornerRadius = ls / 2;

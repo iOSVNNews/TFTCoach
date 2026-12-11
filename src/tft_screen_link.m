@@ -156,7 +156,7 @@ NSString *TFTLivePhaseText(NSString *phase) {
         UIButtonConfiguration *c = [UIButtonConfiguration filledButtonConfiguration];
         c.baseBackgroundColor = [UIColor colorWithRed:0.85 green:0.22 blue:0.32 alpha:1];
         c.cornerStyle = UIButtonConfigurationCornerStyleLarge;
-        c.image = [UIImage systemImageNamed:@"dot.radiowaves.left.and.right"];
+        c.image = TFTBadgeIcon(@"dot.radiowaves.left.and.right", [UIColor colorWithRed:1 green:0.4 blue:0.45 alpha:1], 28);
         c.imagePadding = 8;
         c.contentInsets = NSDirectionalEdgeInsetsMake(12, 12, 12, 12);
         c.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *in) {

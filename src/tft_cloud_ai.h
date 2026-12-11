@@ -37,5 +37,5 @@ extern NSString *const TFTAISourceChangedNotification;
 @end
 
 // Màn hình chọn nguồn AI.
-@interface TFTAISourceViewController : UIViewController
+@interface TFTAISourceViewController : UITableViewController
 @end

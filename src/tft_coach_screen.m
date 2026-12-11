@@ -751,9 +751,8 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     UILabel *l = [self label:_fs + 1 weight:UIFontWeightHeavy color:UIColor.labelColor];
     NSMutableAttributedString *a = [NSMutableAttributedString new];
     if (icon) {
-        UIImageSymbolConfiguration *cfg = [[UIImageSymbolConfiguration configurationWithPointSize:_fs weight:UIImageSymbolWeightBold]
-                                           configurationByApplyingConfiguration:[UIImageSymbolConfiguration configurationWithHierarchicalColor:color ?: UIColor.systemTealColor]];
-        NSTextAttachment *att = [NSTextAttachment textAttachmentWithImage:[UIImage systemImageNamed:icon withConfiguration:cfg]];
+        NSTextAttachment *att = [NSTextAttachment textAttachmentWithImage:TFTBadgeIcon(icon, color ?: UIColor.systemTealColor, _fs + 8)];
+        att.bounds = CGRectMake(0, -6, _fs + 8, _fs + 8);
         [a appendAttributedString:[NSAttributedString attributedStringWithAttachment:att]];
         [a appendAttributedString:[[NSAttributedString alloc] initWithString:@"  "]];
     }
@@ -833,7 +832,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
 
     UIButtonConfiguration *ac = [UIButtonConfiguration filledButtonConfiguration];
     ac.cornerStyle = UIButtonConfigurationCornerStyleLarge;
-    ac.image = [UIImage systemImageNamed:@"sparkle"];
+    ac.image = TFTBadgeIcon(@"sparkle", [UIColor colorWithRed:0.62 green:0.48 blue:1 alpha:1], 26);
     ac.baseBackgroundColor = [UIColor colorWithRed:0.42 green:0.30 blue:0.95 alpha:1];
     ac.imagePadding = 8;
     ac.contentInsets = NSDirectionalEdgeInsetsMake(14, 12, 14, 12);

@@ -116,7 +116,7 @@ static UILabel *Section(NSString *t) {
 static UIButton *Pill(NSString *title, NSString *symbol, UIColor *color, id target, SEL sel) {
     UIButtonConfiguration *c = [UIButtonConfiguration filledButtonConfiguration];
     c.title = title;
-    c.image = [UIImage systemImageNamed:symbol];
+    c.image = TFTBadgeIcon(symbol, [color colorWithAlphaComponent:1], 26);
     c.imagePadding = 8;
     c.baseBackgroundColor = color;
     c.cornerStyle = UIButtonConfigurationCornerStyleLarge;
@@ -510,7 +510,7 @@ static NSInteger TierRank(NSString *t) {
     self.view.backgroundColor = BGColor();
     if (self.navigationController.viewControllers.firstObject == self && self.navigationController.presentingViewController)
         self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(close)];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"plus.square.on.square"] style:UIBarButtonItemStylePlain target:self action:@selector(newComp)];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:TFTBadgeIcon(@"plus", [UIColor colorWithRed:0.3 green:0.75 blue:0.45 alpha:1], 28) style:UIBarButtonItemStylePlain target:self action:@selector(newComp)];
 
     _scroll = [UIScrollView new];
     _scroll.translatesAutoresizingMaskIntoConstraints = NO;
@@ -589,7 +589,7 @@ static NSInteger TierRank(NSString *t) {
     UIButton *(^tool)(NSString *, NSString *, UIColor *, SEL) = ^UIButton *(NSString *title, NSString *sym, UIColor *col, SEL sel) {
         UIButtonConfiguration *c = [UIButtonConfiguration grayButtonConfiguration];
         c.title = title;
-        c.image = [UIImage systemImageNamed:sym];
+        c.image = TFTBadgeIcon(sym, col, 28);
         c.imagePlacement = NSDirectionalRectEdgeTop;
         c.imagePadding = 4;
         c.baseForegroundColor = col;
@@ -706,7 +706,7 @@ static NSInteger TierRank(NSString *t) {
     for (NSDictionary *a in _augs) {
         UIButtonConfiguration *c = [UIButtonConfiguration filledButtonConfiguration];
         c.title = a[@"name"];
-        c.image = [UIImage systemImageNamed:@"xmark.circle.fill"];
+        c.image = TFTBadgeIcon(@"xmark", [UIColor colorWithRed:0.9 green:0.3 blue:0.35 alpha:1], 20);
         c.imagePlacement = NSDirectionalRectEdgeTrailing;
         c.imagePadding = 8;
         c.baseBackgroundColor = [UIColor colorWithRed:0.55 green:0.35 blue:0.95 alpha:0.35];
@@ -818,15 +818,15 @@ static NSInteger TierRank(NSString *t) {
         __weak typeof(self) w = self;
         NSString *cid = c.compId;
         b.menu = [UIMenu menuWithChildren:@[
-            [UIAction actionWithTitle:TFTL(@"Theo đội này", @"Follow") image:[UIImage systemImageNamed:@"sparkle"] identifier:nil handler:^(UIAction *a) {
+            [UIAction actionWithTitle:TFTL(@"Theo đội này", @"Follow") image:TFTBadgeIcon(@"sparkle", UIColor.systemPurpleColor, 24) identifier:nil handler:^(UIAction *a) {
                 TFTMetaComp *x = [TFTMetaStore.shared compWithId:cid];
                 if (x) [w followComp:x];
             }],
-            [UIAction actionWithTitle:TFTL(@"Sửa", @"Edit") image:[UIImage systemImageNamed:@"pencil"] identifier:nil handler:^(UIAction *a) {
+            [UIAction actionWithTitle:TFTL(@"Sửa", @"Edit") image:TFTBadgeIcon(@"pencil", UIColor.systemBlueColor, 24) identifier:nil handler:^(UIAction *a) {
                 TFTMetaComp *x = [TFTMetaStore.shared compWithId:cid];
                 if (x) [w loadComp:x];
             }],
-            [UIAction actionWithTitle:TFTL(@"Xoá", @"Delete") image:[UIImage systemImageNamed:@"trash"] identifier:nil
+            [UIAction actionWithTitle:TFTL(@"Xoá", @"Delete") image:TFTBadgeIcon(@"trash", UIColor.systemRedColor, 24) identifier:nil
                               handler:^(UIAction *a) { [TFTMetaStore.shared deleteCustomComp:cid]; [w reloadSaved]; }],
         ]];
         b.showsMenuAsPrimaryAction = YES;

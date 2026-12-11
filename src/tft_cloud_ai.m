@@ -2,6 +2,7 @@
 #import "tft_lang.h"
 #import "tft_comp_views.h"
 #import <Security/Security.h>
+#import <SafariServices/SafariServices.h>
 
 NSString *const TFTAISourceChangedNotification = @"TFTAISourceChangedNotification";
 
@@ -437,332 +438,465 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
 
 #pragma mark - Màn hình chọn nguồn AI
 
-@implementation TFTAISourceViewController {
-    UISegmentedControl *_seg;
-    UILabel *_info;
-    UITextField *_keyField;
-    UIButton *_checkButton, *_modelButton, *_getKeyButton, *_testButton, *_clearButton, *_pasteButton;
-    UILabel *_status;
-    UIStackView *_cloudBox, *_customBox;
-    UITextField *_baseField, *_modelField;
-    UIButton *_presetButton;
+static UIFont *F(CGFloat s, UIFontWeight w) { return TFTRoundedFont(s, w); }
+
+// Biểu tượng vẽ riêng cho từng nguồn: ô màu chuyển sắc + chữ viết tắt (không dùng icon hệ thống / logo hãng).
+static UIImage *ProvIcon(TFTAIProvider p) {
+    NSArray *txt = @[@"AI", @"GPT", @"G", @"C", @"X", @"+"];
+    NSArray *c1 = @[[UIColor colorWithRed:0.45 green:0.32 blue:0.98 alpha:1], [UIColor colorWithRed:0.10 green:0.70 blue:0.52 alpha:1],
+                    [UIColor colorWithRed:0.25 green:0.52 blue:1.00 alpha:1], [UIColor colorWithRed:0.93 green:0.52 blue:0.30 alpha:1],
+                    [UIColor colorWithWhite:0.30 alpha:1], [UIColor colorWithRed:0.10 green:0.70 blue:0.78 alpha:1]];
+    UIColor *c = c1[p];
+    CGFloat S = 40;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(S, S)];
+    UIImage *img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGRect rect = CGRectMake(0, 0, S, S);
+        [[UIBezierPath bezierPathWithRoundedRect:rect cornerRadius:S * 0.28] addClip];
+        CGFloat h, sa, br, al;
+        [c getHue:&h saturation:&sa brightness:&br alpha:&al];
+        NSArray *cols = @[(id)[UIColor colorWithHue:h saturation:sa * 0.85 brightness:MIN(1, br + 0.15) alpha:1].CGColor,
+                          (id)[UIColor colorWithHue:h saturation:sa brightness:br * 0.8 alpha:1].CGColor];
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CGGradientRef g = CGGradientCreateWithColors(cs, (__bridge CFArrayRef)cols, NULL);
+        CGContextDrawLinearGradient(ctx.CGContext, g, CGPointMake(0, 0), CGPointMake(S * 0.4, S), 0);
+        CGGradientRelease(g); CGColorSpaceRelease(cs);
+        [[UIColor colorWithWhite:1 alpha:0.15] setFill];
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(-S * 0.3, -S * 0.75, S * 1.6, S * 1.15)] fill];
+        NSString *t = txt[p];
+        CGFloat fs = t.length >= 3 ? 13 : (t.length == 2 ? 16 : 20);
+        NSDictionary *at = @{NSFontAttributeName: [UIFont systemFontOfSize:fs weight:UIFontWeightHeavy], NSForegroundColorAttributeName: UIColor.whiteColor};
+        CGSize ts = [t sizeWithAttributes:at];
+        [t drawAtPoint:CGPointMake((S - ts.width) / 2, (S - ts.height) / 2) withAttributes:at];
+    }];
+    return [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
 }
 
-- (UIButton *)button:(NSString *)title icon:(NSString *)icon filled:(BOOL)filled action:(SEL)sel {
-    UIButtonConfiguration *c = filled ? [UIButtonConfiguration filledButtonConfiguration] : [UIButtonConfiguration tintedButtonConfiguration];
-    c.title = title;
-    c.image = [UIImage systemImageNamed:icon];
-    c.imagePadding = 10;
-    c.cornerStyle = UIButtonConfigurationCornerStyleLarge;
-    c.contentInsets = NSDirectionalEdgeInsetsMake(14, 14, 14, 14);
-    c.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *a) {
-        NSMutableDictionary *m = [a mutableCopy];
-        m[NSFontAttributeName] = TFTRoundedFont(19, UIFontWeightSemibold);
-        return m;
-    };
-    UIButton *b = [UIButton buttonWithConfiguration:c primaryAction:nil];
-    if (sel) [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
-    return b;
+static NSString *ProvShort(TFTAIProvider p) {
+    NSArray *n = @[TFTL(@"AI trong máy", @"On-device AI"), @"ChatGPT", @"Gemini", @"Claude", @"Grok", TFTL(@"AI khác", @"Other AI")];
+    return n[p];
 }
 
-- (UITextField *)field:(NSString *)placeholder {
-    UITextField *f = [UITextField new];
-    f.borderStyle = UITextBorderStyleRoundedRect;
-    f.font = TFTRoundedFont(18, UIFontWeightRegular);
-    f.autocorrectionType = UITextAutocorrectionTypeNo;
-    f.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    f.clearButtonMode = UITextFieldViewModeWhileEditing;
-    f.placeholder = placeholder;
-    [f.heightAnchor constraintEqualToConstant:50].active = YES;
-    return f;
+static BOOL Configured(TFTAIProvider p) {
+    if (p == TFTAIProviderLocal) return YES;
+    if (p == TFTAIProviderCustom) return [TFTCloudAI customBaseURL].length && [TFTCloudAI modelFor:p].length;
+    return [TFTCloudAI keyFor:p].length > 0 && [TFTCloudAI modelFor:p].length > 0;
 }
 
-- (UILabel *)label:(CGFloat)size {
-    UILabel *l = [UILabel new];
-    l.numberOfLines = 0;
-    l.font = TFTRoundedFont(size, UIFontWeightRegular);
-    return l;
+// Ô có ô nhập chữ.
+@interface TFTFieldCell : UITableViewCell
+@property (nonatomic, strong) UITextField *field;
+@end
+@implementation TFTFieldCell
+- (instancetype)initWithPlaceholder:(NSString *)ph secure:(BOOL)secure {
+    if ((self = [super initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil])) {
+        self.selectionStyle = UITableViewCellSelectionStyleNone;
+        _field = [UITextField new];
+        _field.translatesAutoresizingMaskIntoConstraints = NO;
+        _field.font = F(18, UIFontWeightRegular);
+        _field.placeholder = ph;
+        _field.secureTextEntry = secure;
+        _field.autocorrectionType = UITextAutocorrectionTypeNo;
+        _field.autocapitalizationType = UITextAutocapitalizationTypeNone;
+        _field.clearButtonMode = UITextFieldViewModeWhileEditing;
+        _field.returnKeyType = UIReturnKeyDone;
+        [self.contentView addSubview:_field];
+        [NSLayoutConstraint activateConstraints:@[
+            [_field.leadingAnchor constraintEqualToAnchor:self.contentView.layoutMarginsGuide.leadingAnchor],
+            [_field.trailingAnchor constraintEqualToAnchor:self.contentView.layoutMarginsGuide.trailingAnchor],
+            [_field.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:6],
+            [_field.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-6],
+            [_field.heightAnchor constraintGreaterThanOrEqualToConstant:44],
+        ]];
+    }
+    return self;
 }
+@end
+
+@interface TFTAIProviderDetailViewController : UITableViewController <UITextFieldDelegate, SFSafariViewControllerDelegate>
+- (instancetype)initWithProvider:(TFTAIProvider)p;
+@end
+
+#pragma mark Danh sách nguồn
+
+@implementation TFTAISourceViewController
+
+- (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = TFTL(@"Nguồn AI", @"AI source");
-    self.view.backgroundColor = UIColor.systemBackgroundColor;
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
-
-    UIScrollView *scroll = [UIScrollView new];
-    scroll.translatesAutoresizingMaskIntoConstraints = NO;
-    scroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeInteractive;
-    [self.view addSubview:scroll];
-    UIStackView *st = [UIStackView new];
-    st.axis = UILayoutConstraintAxisVertical;
-    st.spacing = 14;
-    st.translatesAutoresizingMaskIntoConstraints = NO;
-    [scroll addSubview:st];
-    UILayoutGuide *safe = self.view.safeAreaLayoutGuide;
-    [NSLayoutConstraint activateConstraints:@[
-        [scroll.topAnchor constraintEqualToAnchor:safe.topAnchor],
-        [scroll.leadingAnchor constraintEqualToAnchor:safe.leadingAnchor],
-        [scroll.trailingAnchor constraintEqualToAnchor:safe.trailingAnchor],
-        [scroll.bottomAnchor constraintEqualToAnchor:self.view.keyboardLayoutGuide.topAnchor],
-        [st.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor constant:16],
-        [st.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor constant:-24],
-        [st.leadingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.leadingAnchor constant:16],
-        [st.trailingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.trailingAnchor constant:-16],
-    ]];
-
-    _seg = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Có sẵn", @"Built-in"), @"GPT", @"Gemini", @"Claude", @"Grok", TFTL(@"Khác", @"Other")]];
-    [_seg setTitleTextAttributes:@{NSFontAttributeName: TFTRoundedFont(15, UIFontWeightSemibold)} forState:UIControlStateNormal];
-    [_seg.heightAnchor constraintEqualToConstant:50].active = YES;
-    _seg.selectedSegmentIndex = [TFTCloudAI provider];
-    [_seg addTarget:self action:@selector(segChanged) forControlEvents:UIControlEventValueChanged];
-    [st addArrangedSubview:_seg];
-
-    _info = [self label:18];
-    _info.textColor = UIColor.secondaryLabelColor;
-    [st addArrangedSubview:_info];
-
-    _cloudBox = [UIStackView new];
-    _cloudBox.axis = UILayoutConstraintAxisVertical;
-    _cloudBox.spacing = 12;
-    [st addArrangedSubview:_cloudBox];
-
-    // Nguồn Tuỳ chỉnh: địa chỉ máy chủ tương thích OpenAI + tên model.
-    _customBox = [UIStackView new];
-    _customBox.axis = UILayoutConstraintAxisVertical;
-    _customBox.spacing = 10;
-    _baseField = [self field:TFTL(@"Địa chỉ máy chủ, vd https://openrouter.ai/api/v1", @"Server URL, e.g. https://openrouter.ai/api/v1")];
-    _baseField.keyboardType = UIKeyboardTypeURL;
-    [_customBox addArrangedSubview:_baseField];
-    _presetButton = [self button:TFTL(@"Chọn nhanh: OpenRouter, DeepSeek, Groq…", @"Presets: OpenRouter, DeepSeek, Groq…") icon:@"list.bullet" filled:NO action:nil];
-    _presetButton.showsMenuAsPrimaryAction = YES;
-    NSArray *presets = @[@[@"OpenRouter", @"https://openrouter.ai/api/v1"], @[@"DeepSeek", @"https://api.deepseek.com/v1"],
-                         @[@"Groq", @"https://api.groq.com/openai/v1"], @[@"Mistral", @"https://api.mistral.ai/v1"],
-                         @[@"Together AI", @"https://api.together.xyz/v1"], @[@"Qwen (Alibaba)", @"https://dashscope-intl.aliyuncs.com/compatible-mode/v1"],
-                         @[@"Kimi (Moonshot)", @"https://api.moonshot.ai/v1"], @[@"Ollama (máy tính cùng Wi-Fi)", @"http://192.168.1.10:11434/v1"],
-                         @[@"LM Studio (máy tính cùng Wi-Fi)", @"http://192.168.1.10:1234/v1"]];
-    NSMutableArray *pa = [NSMutableArray array];
-    __weak typeof(self) weakP = self;
-    for (NSArray *pr in presets) {
-        [pa addObject:[UIAction actionWithTitle:pr[0] image:nil identifier:nil handler:^(UIAction *x) {
-            typeof(self) me = weakP;
-            me->_baseField.text = pr[1];
-            [TFTCloudAI setCustomBaseURL:pr[1]];
-            me->_status.text = [pr[1] hasPrefix:@"http://192"] ? TFTL(@"Sửa 192.168.1.10 thành địa chỉ IP máy tính đang chạy AI.", @"Replace 192.168.1.10 with your computer's IP.") : @"";
-        }]];
-    }
-    _presetButton.menu = [UIMenu menuWithTitle:@"" children:pa];
-    [_customBox addArrangedSubview:_presetButton];
-    _modelField = [self field:TFTL(@"Tên model (để trống: tự chọn model cao nhất)", @"Model name (empty: pick the best)")];
-    [_customBox addArrangedSubview:_modelField];
-    [_cloudBox addArrangedSubview:_customBox];
-
-    _keyField = [UITextField new];
-    _keyField.secureTextEntry = YES;
-    _keyField.borderStyle = UITextBorderStyleRoundedRect;
-    _keyField.font = TFTRoundedFont(19, UIFontWeightRegular);
-    _keyField.autocorrectionType = UITextAutocorrectionTypeNo;
-    _keyField.autocapitalizationType = UITextAutocapitalizationTypeNone;
-    _keyField.clearButtonMode = UITextFieldViewModeWhileEditing;
-    _keyField.placeholder = TFTL(@"Dán API key vào đây", @"Paste API key here");
-    [_keyField.heightAnchor constraintEqualToConstant:52].active = YES;
-    [_cloudBox addArrangedSubview:_keyField];
-
-    _pasteButton = [self button:TFTL(@"Dán key", @"Paste key") icon:@"doc.on.clipboard.fill" filled:NO action:@selector(pasteKey)];
-    _getKeyButton = [self button:TFTL(@"Lấy key", @"Get key") icon:@"key.fill" filled:NO action:@selector(openKeyPage)];
-    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[_pasteButton, _getKeyButton]];
-    row.spacing = 10;
-    row.distribution = UIStackViewDistributionFillEqually;
-    [_cloudBox addArrangedSubview:row];
-
-    _checkButton = [self button:TFTL(@"Kiểm tra key · chọn model cao nhất", @"Check key · pick best model") icon:@"checkmark.seal.fill" filled:YES action:@selector(checkKey)];
-    [_cloudBox addArrangedSubview:_checkButton];
-
-    _modelButton = [self button:@"" icon:@"cpu.fill" filled:NO action:nil];
-    _modelButton.showsMenuAsPrimaryAction = YES;
-    _modelButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
-    [_cloudBox addArrangedSubview:_modelButton];
-
-    _testButton = [self button:TFTL(@"Thử AI", @"Test AI") icon:@"sparkle" filled:NO action:@selector(testAI)];
-    _clearButton = [self button:TFTL(@"Xoá key", @"Remove key") icon:@"trash.fill" filled:NO action:@selector(clearKey)];
-    UIStackView *row2 = [[UIStackView alloc] initWithArrangedSubviews:@[_testButton, _clearButton]];
-    row2.spacing = 10;
-    row2.distribution = UIStackViewDistributionFillEqually;
-    [_cloudBox addArrangedSubview:row2];
-
-    _status = [self label:18];
-    [st addArrangedSubview:_status];
-
-    UILabel *note = [self label:15];
-    note.textColor = UIColor.tertiaryLabelColor;
-    note.text = TFTL(@"Key được cất trong Keychain của máy, chỉ gửi tới hãng AI bạn chọn. Gói ChatGPT Plus / Gemini Advanced / Claude Pro / SuperGrok không cho app khác đăng nhập — cần API key riêng (tính phí theo lượt dùng; Gemini có gói miễn phí).",
-                     @"Keys stay in this phone's Keychain and go only to the AI company you pick. ChatGPT Plus / Gemini Advanced / Claude Pro / SuperGrok subscriptions can't sign in other apps — an API key is needed (pay per use; Gemini has a free tier).");
-    [st addArrangedSubview:note];
-
-    [self refresh];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 72;
+    [NSNotificationCenter.defaultCenter addObserver:self.tableView selector:@selector(reloadData) name:TFTAISourceChangedNotification object:nil];
 }
 
+- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self.tableView]; }
+- (void)viewWillAppear:(BOOL)animated { [super viewWillAppear:animated]; [self.tableView reloadData]; }
 - (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
 
-- (TFTAIProvider)shown { return (TFTAIProvider)_seg.selectedSegmentIndex; }
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 2; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return s == 0 ? 1 : 5; }
 
-- (void)segChanged {
-    [_keyField resignFirstResponder];
-    [TFTCloudAI setProvider:[self shown]];
-    _status.text = @"";
-    [self refresh];
+- (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s {
+    return s == 0 ? TFTL(@"Miễn phí, không cần mạng", @"Free, works offline") : TFTL(@"AI trên mạng (đăng nhập bằng API key)", @"Online AI (sign in with an API key)");
 }
 
-- (void)refresh {
-    TFTAIProvider p = [self shown];
-    _cloudBox.hidden = (p == TFTAIProviderLocal);
-    switch (p) {
-        case TFTAIProviderLocal:
-            _info.text = TFTL(@"Model TFT-Qwen chạy ngay trong máy, không cần mạng, miễn phí. Máy yếu có thể hơi chậm.",
-                              @"The TFT-Qwen model runs on the phone, offline and free. Slower on older phones."); break;
-        case TFTAIProviderOpenAI:
-            _info.text = TFTL(@"Lấy key ở platform.openai.com › API keys (cần nạp tiền vào tài khoản API).",
-                              @"Get a key at platform.openai.com › API keys (needs API credit)."); break;
-        case TFTAIProviderGemini:
-            _info.text = TFTL(@"Lấy key miễn phí ở aistudio.google.com › Get API key. Khuyên dùng: nhanh, có gói miễn phí.",
-                              @"Get a free key at aistudio.google.com › Get API key. Recommended: fast, free tier."); break;
-        case TFTAIProviderClaude:
-            _info.text = TFTL(@"Lấy key ở console.anthropic.com › API Keys (cần nạp tiền vào tài khoản API).",
-                              @"Get a key at console.anthropic.com › API Keys (needs API credit)."); break;
-        case TFTAIProviderGrok:
-            _info.text = TFTL(@"Lấy key ở console.x.ai › API Keys (cần nạp tiền vào tài khoản API).",
-                              @"Get a key at console.x.ai › API Keys (needs API credit)."); break;
-        case TFTAIProviderCustom:
-            _info.text = TFTL(@"Thêm AI của riêng bạn: mọi dịch vụ hỗ trợ chuẩn OpenAI (OpenRouter, DeepSeek, Groq, Mistral, Qwen, Kimi…) hoặc máy chủ AI tự chạy (Ollama, LM Studio). Nhập địa chỉ, key (nếu có) và tên model.",
-                              @"Add your own AI: any OpenAI-compatible service (OpenRouter, DeepSeek, Groq, Mistral, Qwen, Kimi…) or a self-hosted server (Ollama, LM Studio). Enter the URL, key (if any) and model."); break;
-    }
-    _customBox.hidden = (p != TFTAIProviderCustom);
-    if (p == TFTAIProviderCustom) { _baseField.text = [TFTCloudAI customBaseURL]; _modelField.text = [TFTCloudAI modelFor:p] ?: @""; }
-    _getKeyButton.hidden = (p == TFTAIProviderCustom);
-    if (p == TFTAIProviderLocal) return;
-    NSString *key = [TFTCloudAI keyFor:p];
-    _keyField.text = key ?: @"";
-    _keyField.placeholder = p == TFTAIProviderCustom ? TFTL(@"API key (bỏ trống nếu máy chủ không cần)", @"API key (leave empty if not needed)") : TFTL(@"Dán API key vào đây", @"Paste API key here");
-    NSArray *ranked = [TFTCloudAI rankedModelsFor:p];
-    NSString *cur = [TFTCloudAI modelFor:p];
-    UIButtonConfiguration *c = _modelButton.configuration;
-    if (!ranked.count) {
-        c.title = TFTL(@"Model: kiểm tra key để xem danh sách", @"Model: check the key to list models");
-        _modelButton.menu = nil;
-        _modelButton.enabled = NO;
+- (NSString *)tableView:(UITableView *)tv titleForFooterInSection:(NSInteger)s {
+    return s == 1 ? TFTL(@"Gói ChatGPT Plus, Gemini Advanced, Claude Pro không đăng nhập được vào app khác, cần API key. Gemini có key miễn phí. App chỉ hiện model mà key của bạn dùng được.",
+                         @"ChatGPT Plus, Gemini Advanced and Claude Pro can't sign in other apps; an API key is needed. Gemini keys are free. Only models your key can use are shown.") : nil;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    TFTAIProvider p = ip.section == 0 ? TFTAIProviderLocal : (TFTAIProvider)(ip.row + 1);
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    c.imageView.image = ProvIcon(p);
+    c.textLabel.text = ProvShort(p);
+    c.textLabel.font = F(19, UIFontWeightSemibold);
+    c.detailTextLabel.font = F(15, UIFontWeightRegular);
+    c.detailTextLabel.numberOfLines = 2;
+    BOOL active = [TFTCloudAI provider] == p;
+    if (p == TFTAIProviderLocal) {
+        c.detailTextLabel.text = TFTL(@"Model TFT-Qwen chạy ngay trên iPhone", @"TFT-Qwen model on your iPhone");
+        c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    } else if (Configured(p)) {
+        c.detailTextLabel.text = [NSString stringWithFormat:TFTL(@"Đã kết nối · %@", @"Connected · %@"), [TFTCloudAI modelFor:p]];
+        c.detailTextLabel.textColor = UIColor.systemGreenColor;
     } else {
-        BOOL best = [cur isEqualToString:ranked.firstObject];
-        c.title = [NSString stringWithFormat:TFTL(@"Model: %@%@", @"Model: %@%@"), cur ?: ranked.firstObject, best ? TFTL(@" (cao nhất)", @" (best)") : @""];
-        NSMutableArray *acts = [NSMutableArray array];
-        __weak typeof(self) weakSelf = self;
-        NSUInteger i = 0;
-        for (NSString *m in ranked) {
-            if (i++ >= 30) break;
-            UIAction *a = [UIAction actionWithTitle:m image:nil identifier:nil handler:^(UIAction *x) {
-                [TFTCloudAI setModel:m for:p];
-                [NSUserDefaults.standardUserDefaults setBool:![m isEqualToString:ranked.firstObject] forKey:[@"aiModelManual_" stringByAppendingString:ProvKey(p)]];
-                [weakSelf refresh];
-            }];
-            if ([m isEqualToString:cur]) a.state = UIMenuElementStateOn;
-            [acts addObject:a];
-        }
-        _modelButton.menu = [UIMenu menuWithTitle:TFTL(@"Model từ cao xuống thấp", @"Models, best first") children:acts];
-        _modelButton.enabled = YES;
+        NSDictionary *hint = @{@(TFTAIProviderOpenAI): TFTL(@"Thêm API key OpenAI", @"Add an OpenAI API key"),
+                               @(TFTAIProviderGemini): TFTL(@"Thêm API key (miễn phí)", @"Add an API key (free)"),
+                               @(TFTAIProviderClaude): TFTL(@"Thêm API key Anthropic", @"Add an Anthropic API key"),
+                               @(TFTAIProviderGrok): TFTL(@"Thêm API key xAI", @"Add an xAI API key"),
+                               @(TFTAIProviderCustom): TFTL(@"OpenRouter, DeepSeek, Groq, Ollama…", @"OpenRouter, DeepSeek, Groq, Ollama…")};
+        c.detailTextLabel.text = hint[@(p)];
+        c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     }
-    _modelButton.configuration = c;
-    _testButton.enabled = key.length > 0 || (p == TFTAIProviderCustom && [TFTCloudAI active]);
-    _clearButton.enabled = key.length > 0 || p == TFTAIProviderCustom;
+    if (active) {
+        c.accessoryView = [[UIImageView alloc] initWithImage:TFTBadgeIcon(@"checkmark", [UIColor colorWithRed:0.2 green:0.75 blue:0.45 alpha:1], 28)];
+    } else c.accessoryType = p == TFTAIProviderLocal ? UITableViewCellAccessoryNone : UITableViewCellAccessoryDisclosureIndicator;
+    return c;
 }
 
-- (void)pasteKey {
-    NSString *s = UIPasteboard.generalPasteboard.string;
-    if (!s.length) { _status.text = TFTL(@"Bộ nhớ tạm đang trống. Hãy sao chép key trước.", @"Clipboard is empty. Copy the key first."); return; }
-    _keyField.text = [s stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    [self checkKey];
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:YES];
+    TFTAIProvider p = ip.section == 0 ? TFTAIProviderLocal : (TFTAIProvider)(ip.row + 1);
+    if (Configured(p)) [TFTCloudAI setProvider:p];
+    [tv reloadData];
+    if (p != TFTAIProviderLocal) [self.navigationController pushViewController:[[TFTAIProviderDetailViewController alloc] initWithProvider:p] animated:YES];
 }
 
-- (void)openKeyPage {
-    NSDictionary *urls = @{@(TFTAIProviderOpenAI): @"https://platform.openai.com/api-keys",
-                           @(TFTAIProviderGemini): @"https://aistudio.google.com/apikey",
-                           @(TFTAIProviderClaude): @"https://console.anthropic.com/settings/keys",
-                           @(TFTAIProviderGrok): @"https://console.x.ai"};
-    NSString *u = urls[@([self shown])];
-    if (u) [UIApplication.sharedApplication openURL:[NSURL URLWithString:u] options:@{} completionHandler:nil];
+@end
+
+#pragma mark Chi tiết một nguồn
+
+typedef NS_ENUM(NSInteger, TFTDetailSection) { TFTSecLogin, TFTSecServer, TFTSecKey, TFTSecConnect, TFTSecModels, TFTSecActions };
+
+@implementation TFTAIProviderDetailViewController {
+    TFTAIProvider _p;
+    TFTFieldCell *_keyCell, *_baseCell, *_modelCell;
+    NSString *_status;
+    UIColor *_statusColor;
+    BOOL _busy;
+    NSArray<NSNumber *> *_sections;
+    NSInteger _clipBefore;
 }
 
-- (void)checkKey {
-    [_keyField resignFirstResponder];
-    TFTAIProvider p = [self shown];
-    _status.textColor = UIColor.labelColor;
-    _status.text = TFTL(@"Đang kiểm tra key và lấy danh sách model…", @"Checking key and listing models…");
-    _checkButton.enabled = NO;
-    __weak typeof(self) weakSelf = self;
-    NSString *typedModel = [_modelField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+- (instancetype)initWithProvider:(TFTAIProvider)p {
+    if ((self = [super initWithStyle:UITableViewStyleInsetGrouped])) _p = p;
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = ProvShort(_p);
+    self.tableView.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 56;
+    _keyCell = [[TFTFieldCell alloc] initWithPlaceholder:_p == TFTAIProviderCustom ? TFTL(@"API key (bỏ trống nếu không cần)", @"API key (optional)") : TFTL(@"Dán API key", @"Paste API key") secure:YES];
+    _keyCell.field.text = [TFTCloudAI keyFor:_p] ?: @"";
+    _keyCell.field.delegate = self;
+    if (_p == TFTAIProviderCustom) {
+        _baseCell = [[TFTFieldCell alloc] initWithPlaceholder:@"https://openrouter.ai/api/v1" secure:NO];
+        _baseCell.field.keyboardType = UIKeyboardTypeURL;
+        _baseCell.field.text = [TFTCloudAI customBaseURL];
+        _baseCell.field.delegate = self;
+        _modelCell = [[TFTFieldCell alloc] initWithPlaceholder:TFTL(@"Tên model (trống = tự chọn)", @"Model name (empty = auto)") secure:NO];
+        _modelCell.field.text = [NSUserDefaults.standardUserDefaults boolForKey:@"aiModelManual_custom"] ? ([TFTCloudAI modelFor:_p] ?: @"") : @"";
+        _modelCell.field.delegate = self;
+    }
+    if (Configured(_p)) { _status = [NSString stringWithFormat:TFTL(@"Đang dùng: %@", @"Using: %@"), [TFTCloudAI modelFor:_p]]; _statusColor = UIColor.systemGreenColor; }
+    [self rebuild];
+}
+
+- (void)rebuild {
+    NSMutableArray *s = [NSMutableArray array];
+    if (_p != TFTAIProviderCustom) [s addObject:@(TFTSecLogin)];
+    if (_p == TFTAIProviderCustom) [s addObject:@(TFTSecServer)];
+    [s addObjectsFromArray:@[@(TFTSecKey), @(TFTSecConnect)]];
+    if ([TFTCloudAI rankedModelsFor:_p].count) [s addObject:@(TFTSecModels)];
+    if (Configured(_p)) [s addObject:@(TFTSecActions)];
+    _sections = s;
+    [self.tableView reloadData];
+}
+
+- (BOOL)textFieldShouldReturn:(UITextField *)tf { [tf resignFirstResponder]; return YES; }
+
+- (TFTDetailSection)kind:(NSInteger)section { return (TFTDetailSection)_sections[section].integerValue; }
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return _sections.count; }
+
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s {
+    switch ([self kind:s]) {
+        case TFTSecLogin: return 1;
+        case TFTSecServer: return 3;
+        case TFTSecKey: return 2;
+        case TFTSecConnect: return _status.length ? 2 : 1;
+        case TFTSecModels: return (NSInteger)MIN(20, [TFTCloudAI rankedModelsFor:_p].count);
+        case TFTSecActions: return 2;
+    }
+    return 0;
+}
+
+- (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s {
+    switch ([self kind:s]) {
+        case TFTSecLogin: return TFTL(@"Tài khoản", @"Account");
+        case TFTSecServer: return TFTL(@"Máy chủ (chuẩn OpenAI)", @"Server (OpenAI-compatible)");
+        case TFTSecKey: return _p == TFTAIProviderCustom ? @"API key" : TFTL(@"Hoặc dán key có sẵn", @"Or paste an existing key");
+        case TFTSecConnect: return nil;
+        case TFTSecModels: return TFTL(@"Model key này dùng được", @"Models this key can use");
+        case TFTSecActions: return nil;
+    }
+    return nil;
+}
+
+- (NSString *)tableView:(UITableView *)tv titleForFooterInSection:(NSInteger)s {
+    if ([self kind:s] == TFTSecLogin)
+        return [NSString stringWithFormat:TFTL(@"Mở trang %@ ngay trong app: đăng nhập tài khoản, bấm tạo key rồi bấm sao chép. Đóng trang là app tự nhận key và kết nối.", @"Opens %@ in the app: sign in, create a key and copy it. Close the page and the app picks up the key and connects."), ProvShort(_p)];
+    if ([self kind:s] != TFTSecKey) return nil;
+    switch (_p) {
+        case TFTAIProviderOpenAI: return TFTL(@"Tạo key ở platform.openai.com › API keys. Tài khoản API cần nạp tiền.", @"Create a key at platform.openai.com › API keys. Needs API credit.");
+        case TFTAIProviderGemini: return TFTL(@"Tạo key miễn phí ở aistudio.google.com › Get API key.", @"Create a free key at aistudio.google.com › Get API key.");
+        case TFTAIProviderClaude: return TFTL(@"Tạo key ở console.anthropic.com › API Keys. Tài khoản API cần nạp tiền.", @"Create a key at console.anthropic.com › API Keys. Needs API credit.");
+        case TFTAIProviderGrok: return TFTL(@"Tạo key ở console.x.ai › API Keys. Tài khoản API cần nạp tiền.", @"Create a key at console.x.ai › API Keys. Needs API credit.");
+        default: return TFTL(@"Key được cất trong Keychain của máy, chỉ gửi tới máy chủ bạn nhập.", @"Keys stay in this phone's Keychain and go only to your server.");
+    }
+}
+
+- (UITableViewCell *)actionCell:(NSString *)title icon:(NSString *)icon color:(UIColor *)color {
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+    c.textLabel.text = title;
+    c.textLabel.font = F(18, UIFontWeightSemibold);
+    c.textLabel.textColor = color;
+    c.imageView.image = TFTBadgeIcon(icon, color, 30);
+    return c;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UIColor *tint = self.view.tintColor;
+    switch ([self kind:ip.section]) {
+        case TFTSecLogin: {
+            UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+            c.imageView.image = ProvIcon(_p);
+            c.textLabel.text = [NSString stringWithFormat:TFTL(@"Đăng nhập %@", @"Sign in to %@"), ProvShort(_p)];
+            c.textLabel.font = F(19, UIFontWeightBold);
+            c.textLabel.textColor = tint;
+            c.detailTextLabel.text = TFTL(@"Lấy key bằng tài khoản của bạn", @"Get a key with your account");
+            c.detailTextLabel.font = F(15, UIFontWeightRegular);
+            c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+            c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            return c;
+        }
+        case TFTSecServer:
+            if (ip.row == 0) return _baseCell;
+            if (ip.row == 1) return [self actionCell:TFTL(@"Chọn nhanh dịch vụ…", @"Pick a service…") icon:@"list.bullet" color:tint];
+            return _modelCell;
+        case TFTSecKey:
+            if (ip.row == 0) return _keyCell;
+            return [self actionCell:TFTL(@"Dán key đã sao chép", @"Paste copied key") icon:@"doc.on.clipboard" color:tint];
+        case TFTSecConnect: {
+            if (ip.row == 0) {
+                UITableViewCell *c = [self actionCell:_busy ? TFTL(@"Đang kiểm tra…", @"Checking…") : TFTL(@"Kết nối và chọn model cao nhất", @"Connect and pick the best model")
+                                                 icon:@"checkmark.seal.fill" color:tint];
+                if (_busy) { UIActivityIndicatorView *sp = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium]; [sp startAnimating]; c.accessoryView = sp; }
+                return c;
+            }
+            UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleDefault reuseIdentifier:nil];
+            c.selectionStyle = UITableViewCellSelectionStyleNone;
+            c.textLabel.text = _status;
+            c.textLabel.numberOfLines = 0;
+            c.textLabel.font = F(16, UIFontWeightRegular);
+            c.textLabel.textColor = _statusColor ?: UIColor.secondaryLabelColor;
+            return c;
+        }
+        case TFTSecModels: {
+            NSArray *ranked = [TFTCloudAI rankedModelsFor:_p];
+            NSString *m = ranked[ip.row];
+            UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleValue1 reuseIdentifier:nil];
+            c.textLabel.text = m;
+            c.textLabel.font = F(17, UIFontWeightMedium);
+            c.detailTextLabel.text = ip.row == 0 ? TFTL(@"Cao nhất", @"Best") : nil;
+            c.detailTextLabel.font = F(14, UIFontWeightSemibold);
+            c.detailTextLabel.textColor = UIColor.systemOrangeColor;
+            if ([m isEqualToString:[TFTCloudAI modelFor:_p]]) c.accessoryView = [[UIImageView alloc] initWithImage:TFTBadgeIcon(@"checkmark", [UIColor colorWithRed:0.2 green:0.75 blue:0.45 alpha:1], 24)];
+            return c;
+        }
+        case TFTSecActions:
+            if (ip.row == 0) return [self actionCell:TFTL(@"Thử hỏi AI", @"Test AI") icon:@"sparkle" color:tint];
+            return [self actionCell:TFTL(@"Đăng xuất (xoá key)", @"Sign out (remove key)") icon:@"rectangle.portrait.and.arrow.right" color:UIColor.systemRedColor];
+    }
+    return [UITableViewCell new];
+}
+
+- (void)setStatus:(NSString *)s color:(UIColor *)c { _status = s; _statusColor = c; [self rebuild]; }
+
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:YES];
+    [self.view endEditing:YES];
+    switch ([self kind:ip.section]) {
+        case TFTSecLogin: [self openLogin]; break;
+        case TFTSecServer: if (ip.row == 1) [self pickPreset]; break;
+        case TFTSecKey:
+            if (ip.row == 1) {
+                NSString *s = [UIPasteboard.generalPasteboard.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+                if (!s.length) { [self setStatus:TFTL(@"Bộ nhớ tạm trống. Hãy sao chép key trước.", @"Clipboard is empty. Copy the key first.") color:UIColor.systemOrangeColor]; return; }
+                _keyCell.field.text = s;
+                [self connect];
+            }
+            break;
+        case TFTSecConnect: if (ip.row == 0 && !_busy) [self connect]; break;
+        case TFTSecModels: {
+            NSArray *ranked = [TFTCloudAI rankedModelsFor:_p];
+            NSString *m = ranked[ip.row];
+            [TFTCloudAI setModel:m for:_p];
+            [NSUserDefaults.standardUserDefaults setBool:ip.row != 0 forKey:[@"aiModelManual_" stringByAppendingString:ProvKey(_p)]];
+            [TFTCloudAI setProvider:_p];
+            [self setStatus:[NSString stringWithFormat:TFTL(@"Đang dùng: %@", @"Using: %@"), m] color:UIColor.systemGreenColor];
+            break;
+        }
+        case TFTSecActions: if (ip.row == 0) [self testAI]; else [self signOut]; break;
+    }
+}
+
+- (void)pickPreset {
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:TFTL(@"Chọn dịch vụ", @"Pick a service") message:nil preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray *presets = @[@[@"OpenRouter", @"https://openrouter.ai/api/v1"], @[@"DeepSeek", @"https://api.deepseek.com/v1"],
+                         @[@"Groq", @"https://api.groq.com/openai/v1"], @[@"Mistral", @"https://api.mistral.ai/v1"],
+                         @[@"Qwen (Alibaba)", @"https://dashscope-intl.aliyuncs.com/compatible-mode/v1"], @[@"Kimi (Moonshot)", @"https://api.moonshot.ai/v1"],
+                         @[@"Together AI", @"https://api.together.xyz/v1"],
+                         @[TFTL(@"Ollama trên máy tính", @"Ollama on a computer"), @"http://192.168.1.10:11434/v1"],
+                         @[TFTL(@"LM Studio trên máy tính", @"LM Studio on a computer"), @"http://192.168.1.10:1234/v1"]];
+    for (NSArray *pr in presets) {
+        [ac addAction:[UIAlertAction actionWithTitle:pr[0] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            self->_baseCell.field.text = pr[1];
+            [TFTCloudAI setCustomBaseURL:pr[1]];
+            if ([pr[1] hasPrefix:@"http://192"]) [self setStatus:TFTL(@"Sửa 192.168.1.10 thành địa chỉ IP của máy tính đang chạy AI (cùng Wi-Fi).", @"Replace 192.168.1.10 with the IP of the computer running the AI (same Wi-Fi).") color:UIColor.systemOrangeColor];
+        }]];
+    }
+    [ac addAction:[UIAlertAction actionWithTitle:TFTL(@"Huỷ", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    ac.popoverPresentationController.sourceView = self.view;
+    ac.popoverPresentationController.sourceRect = CGRectMake(self.view.bounds.size.width / 2, self.view.bounds.size.height / 2, 1, 1);
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+- (NSString *)keyPageURL {
+    NSDictionary *urls = @{@(TFTAIProviderOpenAI): @"https://platform.openai.com/api-keys", @(TFTAIProviderGemini): @"https://aistudio.google.com/apikey",
+                           @(TFTAIProviderClaude): @"https://console.anthropic.com/settings/keys", @(TFTAIProviderGrok): @"https://console.x.ai/team/default/api-keys"};
+    return urls[@(_p)];
+}
+
+// Đăng nhập: mở trang tài khoản của hãng ngay trong app (trình duyệt Safari trong app, bạn tự đăng nhập).
+- (void)openLogin {
+    NSString *u = [self keyPageURL];
+    if (!u) return;
+    _clipBefore = UIPasteboard.generalPasteboard.changeCount;
+    SFSafariViewController *sv = [[SFSafariViewController alloc] initWithURL:[NSURL URLWithString:u]];
+    sv.delegate = self;
+    sv.dismissButtonStyle = SFSafariViewControllerDismissButtonStyleDone;
+    [self presentViewController:sv animated:YES completion:nil];
+    [self setStatus:TFTL(@"Đăng nhập, tạo key rồi bấm sao chép. Xong bấm “Xong” để quay lại.", @"Sign in, create a key and copy it, then tap “Done”.") color:UIColor.secondaryLabelColor];
+}
+
+static BOOL LooksLikeKey(TFTAIProvider p, NSString *s) {
+    if (s.length < 20 || s.length > 300 || [s rangeOfCharacterFromSet:NSCharacterSet.whitespaceAndNewlineCharacterSet].location != NSNotFound) return NO;
+    switch (p) {
+        case TFTAIProviderOpenAI: return [s hasPrefix:@"sk-"] && ![s hasPrefix:@"sk-ant-"];
+        case TFTAIProviderGemini: return [s hasPrefix:@"AIza"];
+        case TFTAIProviderClaude: return [s hasPrefix:@"sk-ant-"];
+        case TFTAIProviderGrok: return [s hasPrefix:@"xai-"];
+        default: return NO;
+    }
+}
+
+- (void)safariViewControllerDidFinish:(SFSafariViewController *)controller {
+    // Vừa sao chép key mới trên trang hãng: tự điền và kết nối.
+    if (UIPasteboard.generalPasteboard.changeCount == _clipBefore || !UIPasteboard.generalPasteboard.hasStrings) {
+        [self setStatus:TFTL(@"Chưa thấy key mới được sao chép. Tạo key, bấm sao chép rồi thử lại.", @"No new key copied yet. Create a key, copy it and try again.") color:UIColor.systemOrangeColor];
+        return;
+    }
+    NSString *s = [UIPasteboard.generalPasteboard.string stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!LooksLikeKey(_p, s)) {
+        [self setStatus:TFTL(@"Thứ vừa sao chép không giống API key. Hãy sao chép đúng key.", @"What you copied doesn't look like an API key.") color:UIColor.systemOrangeColor];
+        return;
+    }
+    _keyCell.field.text = s;
+    [self connect];
+}
+
+- (void)connect {
+    [self.view endEditing:YES];
+    TFTAIProvider p = _p;
+    NSString *key = _keyCell.field.text ?: @"";
+    NSString *typed = [_modelCell.field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
     if (p == TFTAIProviderCustom) {
-        [_baseField resignFirstResponder]; [_modelField resignFirstResponder];
-        [TFTCloudAI setCustomBaseURL:_baseField.text];
-        if (typedModel.length) {   // người dùng ghi sẵn tên model: dùng luôn model đó
-            [TFTCloudAI setKey:_keyField.text for:p];
-            [TFTCloudAI setModel:typedModel for:p];
-            [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"aiModelManual_custom"];
-        }
+        [TFTCloudAI setCustomBaseURL:_baseCell.field.text];
+        if (typed.length) { [TFTCloudAI setKey:key for:p]; [TFTCloudAI setModel:typed for:p]; }
+        [NSUserDefaults.standardUserDefaults setBool:typed.length > 0 forKey:@"aiModelManual_custom"];
     }
-    [TFTCloudAI fetchModelsFor:p key:_keyField.text completion:^(NSArray *ranked, NSString *error) {
+    _busy = YES;
+    [self setStatus:TFTL(@"Đang kiểm tra key và thử từng model…", @"Checking the key and testing models…") color:UIColor.secondaryLabelColor];
+    __weak typeof(self) weakSelf = self;
+    [TFTCloudAI fetchModelsFor:p key:key completion:^(NSArray *ranked, NSString *error) {
         typeof(self) me = weakSelf;
         if (!me) return;
-        me->_checkButton.enabled = YES;
-        if (error && p == TFTAIProviderCustom && typedModel.length) {   // máy chủ không có danh sách model: vẫn dùng tên đã nhập
+        me->_busy = NO;
+        if (error && p == TFTAIProviderCustom && typed.length) {
             [TFTCloudAI setProvider:p];
-            me->_status.textColor = UIColor.labelColor;
-            me->_status.text = [NSString stringWithFormat:TFTL(@"Máy chủ không trả danh sách model. Sẽ dùng model bạn nhập: %@. Bấm “Thử AI” để kiểm tra.", @"Server has no model list. Using your model: %@. Tap “Test AI” to check."), typedModel];
-            [me refresh];
+            [me setStatus:[NSString stringWithFormat:TFTL(@"Máy chủ không có danh sách model, sẽ dùng: %@. Bấm “Thử hỏi AI” để kiểm tra.", @"No model list; using %@. Tap “Test AI” to check."), typed] color:UIColor.labelColor];
             return;
         }
-        if (error) {
-            me->_status.textColor = UIColor.systemRedColor;
-            me->_status.text = [TFTL(@"❌ ", @"❌ ") stringByAppendingString:error];
-        } else {
-            [TFTCloudAI setProvider:p];
-            if (p == TFTAIProviderCustom && typedModel.length) [TFTCloudAI setModel:typedModel for:p];
-            me->_status.textColor = UIColor.systemGreenColor;
-            me->_status.text = [NSString stringWithFormat:TFTL(@"✅ Dùng được. Tài khoản dùng được %lu model (đã ẩn model không có quyền), đang dùng: %@", @"✅ Works. %lu usable models (others hidden), using: %@"),
-                                (unsigned long)ranked.count, [TFTCloudAI modelFor:p]];
-        }
-        [me refresh];
+        if (error) { [me setStatus:error color:UIColor.systemRedColor]; return; }
+        if (p == TFTAIProviderCustom && typed.length) [TFTCloudAI setModel:typed for:p];
+        [TFTCloudAI setProvider:p];
+        [me setStatus:[NSString stringWithFormat:TFTL(@"Đã kết nối. Dùng được %lu model, đang dùng: %@", @"Connected. %lu usable models, using: %@"),
+                       (unsigned long)ranked.count, [TFTCloudAI modelFor:p]] color:UIColor.systemGreenColor];
     }];
 }
 
 - (void)testAI {
-    _status.textColor = UIColor.labelColor;
-    _status.text = TFTL(@"Đang hỏi thử…", @"Asking…");
-    _testButton.enabled = NO;
+    [self setStatus:TFTL(@"Đang hỏi thử…", @"Asking…") color:UIColor.secondaryLabelColor];
     NSDate *t0 = [NSDate date];
+    TFTAIProvider before = [TFTCloudAI provider];
+    [TFTCloudAI setProvider:_p];
     __weak typeof(self) weakSelf = self;
     [TFTCloudAI generateSystem:TFTL(@"Bạn là huấn luyện viên Đấu Trường Chân Lý. Trả lời tiếng Việt, ngắn gọn.", @"You are a TFT coach. Answer briefly.")
-                        prompt:TFTL(@"Nói 1 câu: khi nào nên lên cấp 8 trong Đấu Trường Chân Lý?", @"In one sentence: when should I level to 8 in TFT?")
+                        prompt:TFTL(@"Nói 1 câu: khi nào nên lên cấp 8?", @"In one sentence: when should I level to 8?")
                     completion:^(NSString *text, NSString *error) {
         typeof(self) me = weakSelf;
         if (!me) return;
-        me->_testButton.enabled = YES;
-        double secs = -[t0 timeIntervalSinceNow];
-        if (error) { me->_status.textColor = UIColor.systemRedColor; me->_status.text = [@"❌ " stringByAppendingString:error]; }
-        else {
-            me->_status.textColor = UIColor.labelColor;
-            me->_status.text = [NSString stringWithFormat:TFTL(@"✅ %@ trả lời sau %.1f giây:\n%@", @"✅ %@ answered in %.1fs:\n%@"), [TFTCloudAI modelFor:[me shown]], secs, text];
-        }
-        [me refresh];
+        if (error) { if (before != me->_p) [TFTCloudAI setProvider:before]; [me setStatus:error color:UIColor.systemRedColor]; return; }
+        [me setStatus:[NSString stringWithFormat:TFTL(@"%@ trả lời sau %.1f giây:\n%@", @"%@ answered in %.1fs:\n%@"), [TFTCloudAI modelFor:me->_p], -[t0 timeIntervalSinceNow], text] color:UIColor.labelColor];
     }];
 }
 
-- (void)clearKey {
-    TFTAIProvider p = [self shown];
-    [TFTCloudAI setKey:nil for:p];
-    if (p == TFTAIProviderCustom) { [TFTCloudAI setCustomBaseURL:@""]; [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"aiModelManual_custom"]; }
-    [NSUserDefaults.standardUserDefaults removeObjectForKey:[@"aiModels_" stringByAppendingString:ProvKey(p)]];
-    [TFTCloudAI setModel:nil for:p];
-    _status.textColor = UIColor.labelColor;
-    _status.text = TFTL(@"Đã xoá key.", @"Key removed.");
-    [self refresh];
+- (void)signOut {
+    [TFTCloudAI setKey:nil for:_p];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:[@"aiModels_" stringByAppendingString:ProvKey(_p)]];
+    [NSUserDefaults.standardUserDefaults setBool:NO forKey:[@"aiModelManual_" stringByAppendingString:ProvKey(_p)]];
+    if (_p == TFTAIProviderCustom) [TFTCloudAI setCustomBaseURL:@""];
+    [TFTCloudAI setModel:nil for:_p];
+    if ([TFTCloudAI provider] == _p) [TFTCloudAI setProvider:TFTAIProviderLocal];
+    _keyCell.field.text = @"";
+    [self setStatus:TFTL(@"Đã đăng xuất. Đang dùng AI trong máy.", @"Signed out. Using on-device AI.") color:UIColor.secondaryLabelColor];
 }
 
 @end

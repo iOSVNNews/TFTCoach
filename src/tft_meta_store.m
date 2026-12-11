@@ -703,7 +703,7 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
 }
 
 - (void)refreshIfStale {
-    if (!_lastUpdated || -[_lastUpdated timeIntervalSinceNow] > kStaleAfter || self.comps.count == 0) {
+    if (!_lastUpdated || -[_lastUpdated timeIntervalSinceNow] > kStaleAfter || self.comps.count == 0 || _academy.count == 0) {
         [self refreshWithCompletion:nil];
     }
 }

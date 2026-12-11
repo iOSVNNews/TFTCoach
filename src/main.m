@@ -497,7 +497,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     self.view.backgroundColor = [UIColor colorWithRed:0.06 green:0.06 blue:0.09 alpha:1];
 
     UIFont *barFont = TFTRoundedFont(17, UIFontWeightBold);
-    UIBarButtonItem *info = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"info.circle"] style:UIBarButtonItemStylePlain target:self action:@selector(showInfo)];
+    UIBarButtonItem *info = [[UIBarButtonItem alloc] initWithImage:TFTBadgeIcon(@"info", [UIColor colorWithRed:0.35 green:0.6 blue:1 alpha:1], 28) style:UIBarButtonItemStylePlain target:self action:@selector(showInfo)];
     UIBarButtonItem *lang = [[UIBarButtonItem alloc] initWithTitle:TFTL(@"EN", @"VI") style:UIBarButtonItemStylePlain target:self action:@selector(toggleLanguage)];
     [lang setTitleTextAttributes:@{NSFontAttributeName: barFont} forState:UIControlStateNormal];
     self.navigationItem.leftBarButtonItem = info;
@@ -527,10 +527,17 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         [_stack.trailingAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.trailingAnchor constant:-16],
     ]];
 
+    // Tài khoản AI: đăng nhập bằng API key, chọn model (đặt đầu tab cho dễ thấy)
+    _sourceButton = [self smallButton:TFTL(@"AI", @"AI") icon:@"person.crop.circle.badge.checkmark" action:@selector(openAISource)];
+    _sourceButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+    [_stack addArrangedSubview:_sourceButton];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(aiSourceChanged) name:TFTAISourceChangedNotification object:nil];
+
     // Status + download
     _statusLabel = [self sectionLabel:TFTL(@"Đang nạp model…", @"Loading model…")];
     _statusLabel.textColor = UIColor.secondaryLabelColor;
     [_stack addArrangedSubview:_statusLabel];
+    [self updateSourceButton];
 
     _progress = [[UIProgressView alloc] initWithProgressViewStyle:UIProgressViewStyleDefault];
     _progress.hidden = YES;
@@ -540,10 +547,6 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     _downloadButton.hidden = YES;
     _importButton = [self smallButton:TFTL(@"Chọn file model (.gguf)", @"Pick model file (.gguf)") icon:@"square.and.arrow.down.fill" action:@selector(importModel)];
     [_stack addArrangedSubview:[self rowOf:@[_downloadButton, _importButton]]];
-    _sourceButton = [self smallButton:TFTL(@"Nguồn AI", @"AI source") icon:@"cpu.fill" action:@selector(openAISource)];
-    [_stack addArrangedSubview:_sourceButton];
-    [self updateSourceButton];
-    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(aiSourceChanged) name:TFTAISourceChangedNotification object:nil];
 
     // Live HUD card (rank/LP, Model #N, econ save/roll alert, Qwen summary, round win %, lobby pace)
     _hudPreview = [TFTLiveHUDView new];
@@ -612,6 +615,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 
     // ===== Hỏi AI: 2 chế độ Tự động / Nhập thủ công =====
     UILabel *aiTitle = [self sectionLabel:TFTL(@"Hỏi AI", @"Ask AI")];
+    aiTitle.hidden = YES;   // AI chạy tự động hoàn toàn, kết quả hiện trên HUD
     [_stack addArrangedSubview:aiTitle];
     _aiSeg = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Tự động", @"Automatic"), TFTL(@"Nhập thủ công", @"Manual")]];
     _aiSeg.selectedSegmentIndex = _autoAI ? 0 : 1;
@@ -842,7 +846,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     NSMutableArray *actions = [NSMutableArray array];
     __weak typeof(self) weakSelf = self;
     for (NSInteger i = 0; i < TFTModeCount; i++) {
-        UIAction *a = [UIAction actionWithTitle:ModeTitle((TFTMode)i) image:[UIImage systemImageNamed:ModeIcon((TFTMode)i)] identifier:nil handler:^(__kindof UIAction *action) {
+        UIAction *a = [UIAction actionWithTitle:ModeTitle((TFTMode)i) image:TFTBadgeIcon(ModeIcon((TFTMode)i), UIColor.systemIndigoColor, 24) identifier:nil handler:^(__kindof UIAction *action) {
             [weakSelf switchToMode:(TFTMode)i];
         }];
         a.state = (i == _mode) ? UIMenuElementStateOn : UIMenuElementStateOff;
@@ -851,7 +855,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     _modeButton.menu = [UIMenu menuWithTitle:TFTL(@"Chọn chế độ", @"Choose mode") children:actions];
     UIButtonConfiguration *c = _modeButton.configuration;
     c.title = [NSString stringWithFormat:TFTL(@"Chế độ: %@  ▾", @"Mode: %@  ▾"), ModeTitle(_mode)];
-    c.image = [UIImage systemImageNamed:ModeIcon(_mode)];
+    c.image = TFTBadgeIcon(ModeIcon(_mode), UIColor.systemIndigoColor, 26);
     objc_setAssociatedObject(_modeButton, kAccentKey, [UIColor colorWithRed:0.55 green:0.75 blue:1.0 alpha:1], OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     _modeButton.configuration = c;
     [self applyFontToButton:_modeButton bold:YES];
@@ -1205,7 +1209,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         [items addObject:a];
     }
     if (!items.count) [items addObject:[UIAction actionWithTitle:TFTL(@"Bật Live và vào trận để thấy danh sách người chơi", @"Start Live and join a game to see players") image:nil identifier:nil handler:^(UIAction *x) {}]];
-    [items addObject:[UIAction actionWithTitle:TFTL(@"Tự nhận diện", @"Detect automatically") image:[UIImage systemImageNamed:@"wand.and.stars"] identifier:nil handler:^(UIAction *x) {
+    [items addObject:[UIAction actionWithTitle:TFTL(@"Tự nhận diện", @"Detect automatically") image:TFTBadgeIcon(@"wand.and.stars", UIColor.systemPurpleColor, 24) identifier:nil handler:^(UIAction *x) {
         [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"ownNameManual"];
     }]];
     return items;
@@ -1217,9 +1221,11 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 
 - (void)updateSourceButton {
     UIButtonConfiguration *c = _sourceButton.configuration;
-    c.title = [NSString stringWithFormat:TFTL(@"Nguồn AI: %@", @"AI source: %@"), [TFTCloudAI summary]];
+    c.title = [NSString stringWithFormat:TFTL(@"AI: %@", @"AI: %@"), [TFTCloudAI summary]];
+    c.subtitle = TFTL(@"Đăng nhập API key · chọn model ›", @"Sign in with API key · pick model ›");
+    c.titleLineBreakMode = NSLineBreakByTruncatingTail;
     _sourceButton.configuration = c;
-    [self applyFontToButton:_sourceButton bold:NO];
+    [self applyFontToButton:_sourceButton bold:YES];
 }
 
 - (void)openAISource {
@@ -1241,11 +1247,11 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     UIButtonConfiguration *c = _askButton.configuration;
     if (_busy && _engine) {
         c.title = TFTL(@"DỪNG", @"STOP");
-        c.image = [UIImage systemImageNamed:@"stop.circle.fill"];
+        c.image = TFTBadgeIcon(@"stop.fill", UIColor.systemRedColor, 26);
         c.baseBackgroundColor = UIColor.systemRedColor;
     } else {
         c.title = TFTL(@"HỎI MODEL", @"ASK MODEL");
-        c.image = [UIImage systemImageNamed:@"sparkle"];
+        c.image = TFTBadgeIcon(@"sparkle", UIColor.systemPurpleColor, 26);
         c.baseBackgroundColor = [UIColor colorWithRed:0.42 green:0.30 blue:0.95 alpha:1];
     }
     _askButton.configuration = c;
@@ -2714,10 +2720,12 @@ static NSInteger RoundValue(NSString *r) {
         self->_modeButton.alpha = autoMode ? 0 : 1;
         self->_askButton.alpha = autoMode ? 0 : 1;
     }];
-    _autoBox.hidden = !autoMode;
-    _modeButton.hidden = autoMode;
-    _askButton.hidden = autoMode;
-    _manualResult.hidden = autoMode;
+    // Bỏ phần Hỏi AI / Chép: AI chạy tự động, câu trả lời hiện thẳng trên HUD.
+    _autoBox.hidden = YES;
+    _modeButton.hidden = YES;
+    _askButton.hidden = YES;
+    _manualResult.hidden = YES;
+    _speedLabel.hidden = YES;
     _inputHeight.constant = autoMode ? 120 : 200;
     _inputLabel.hidden = YES;
     _input.hidden = YES;
@@ -2991,19 +2999,75 @@ static NSInteger RoundValue(NSString *r) {
     return YES;
 }
 
+// Icon thanh dưới vẽ riêng (không dùng icon hệ thống): 0 Meta · 1 HUD & AI · 2 Build.
+static UIImage *TFTTabIcon(NSInteger kind) {
+    CGFloat S = 28;
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(S, S)];
+    UIImage *img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        (void)ctx;
+        [UIColor.blackColor setStroke];
+        [UIColor.blackColor setFill];
+        UIBezierPath *(^hex)(CGPoint, CGFloat) = ^UIBezierPath *(CGPoint c, CGFloat R) {
+            UIBezierPath *p = [UIBezierPath bezierPath];
+            for (int k = 0; k < 6; k++) {
+                CGFloat a = (CGFloat)(-M_PI_2 + k * M_PI / 3);
+                CGPoint q = CGPointMake(c.x + R * cos(a), c.y + R * sin(a));
+                if (k == 0) [p moveToPoint:q]; else [p addLineToPoint:q];
+            }
+            [p closePath];
+            p.lineJoinStyle = kCGLineJoinRound;
+            return p;
+        };
+        UIBezierPath *(^spark)(CGPoint, CGFloat) = ^UIBezierPath *(CGPoint c, CGFloat R) {
+            UIBezierPath *p = [UIBezierPath bezierPath];
+            for (int k = 0; k < 8; k++) {
+                CGFloat a = (CGFloat)(-M_PI_2 + k * M_PI / 4);
+                CGFloat rr = (k % 2 == 0) ? R : R * 0.3;
+                CGPoint q = CGPointMake(c.x + rr * cos(a), c.y + rr * sin(a));
+                if (k == 0) [p moveToPoint:q]; else [p addLineToPoint:q];
+            }
+            [p closePath];
+            return p;
+        };
+        if (kind == 0) {   // Meta: khiên lục giác + ngôi sao (như icon app)
+            UIBezierPath *h = hex(CGPointMake(S / 2, S / 2), S * 0.44);
+            h.lineWidth = 2.4; [h stroke];
+            [spark(CGPointMake(S / 2, S / 2), S * 0.26) fill];
+        } else if (kind == 1) {   // HUD & AI: khung HUD + tia sáng AI
+            UIBezierPath *box = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(2.5, 6, S - 9, S - 12) cornerRadius:4.5];
+            box.lineWidth = 2.4; [box stroke];
+            UIBezierPath *l1 = [UIBezierPath bezierPath]; [l1 moveToPoint:CGPointMake(7, 13)]; [l1 addLineToPoint:CGPointMake(14, 13)];
+            [l1 moveToPoint:CGPointMake(7, 17.5)]; [l1 addLineToPoint:CGPointMake(12, 17.5)];
+            l1.lineWidth = 2.2; l1.lineCapStyle = kCGLineCapRound; [l1 stroke];
+            [[UIColor clearColor] setFill];
+            CGContextSetBlendMode(ctx.CGContext, kCGBlendModeClear);
+            [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(S - 14, 0, 14, 14)] fill];
+            CGContextSetBlendMode(ctx.CGContext, kCGBlendModeNormal);
+            [UIColor.blackColor setFill];
+            [spark(CGPointMake(S - 7, 7), 7) fill];
+        } else {   // Build: cụm 3 ô lục giác (bàn cờ)
+            CGFloat R = S * 0.21;
+            UIBezierPath *a = hex(CGPointMake(S * 0.3, S * 0.36), R), *b = hex(CGPointMake(S * 0.7, S * 0.36), R);
+            a.lineWidth = b.lineWidth = 2.2; [a stroke]; [b stroke];
+            [hex(CGPointMake(S * 0.5, S * 0.7), R) fill];
+        }
+    }];
+    return [img imageWithRenderingMode:UIImageRenderingModeAlwaysTemplate];
+}
+
 // Tab 1: đội hình meta (như lolchess.gg). Tab 2: HUD, kinh tế, hỏi AI.
 - (void)buildUI {
     for (UIView *v in self.window.subviews.copy) if ([v isKindOfClass:[TFTFloatingBubble class]]) [v removeFromSuperview];
     CGFloat fs = 17.0;
     TFTCompListViewController *list = [[TFTCompListViewController alloc] initBrowseWithFontSize:fs];
     UINavigationController *n1 = [[UINavigationController alloc] initWithRootViewController:list];
-    n1.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Meta" image:[UIImage systemImageNamed:@"hexagon.fill"] tag:0];
+    n1.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Meta" image:TFTTabIcon(0) tag:0];
     CoachViewController *coach = [CoachViewController new];
     UINavigationController *n2 = [[UINavigationController alloc] initWithRootViewController:coach];
-    n2.tabBarItem = [[UITabBarItem alloc] initWithTitle:TFTL(@"HUD & AI", @"HUD & AI") image:[UIImage systemImageNamed:@"sparkle"] tag:1];
+    n2.tabBarItem = [[UITabBarItem alloc] initWithTitle:TFTL(@"HUD & AI", @"HUD & AI") image:TFTTabIcon(1) tag:1];
     TFTCompBuilderViewController *builder = [[TFTCompBuilderViewController alloc] initWithComp:nil];
     UINavigationController *n3 = [[UINavigationController alloc] initWithRootViewController:builder];
-    n3.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Build" image:[UIImage systemImageNamed:@"hammer.fill"] tag:2];
+    n3.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Build" image:TFTTabIcon(2) tag:2];
     UITabBarController *tabs = [UITabBarController new];
     tabs.viewControllers = @[n1, n2, n3];
     tabs.tabBar.tintColor = [UIColor colorWithRed:1.0 green:0.80 blue:0.35 alpha:1];
