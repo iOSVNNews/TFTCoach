@@ -70,7 +70,7 @@ Danh sách đội meta mới nhất. Kéo xuống để cập nhật, gõ tên t
 - Bấm **Theo đội này** để HUD, cảnh báo và AI dùng đội đó.
 
 ### 3. Tab **HUD & AI**
-- **Live đọc màn hình:** ở mục *Ván của bạn*, bấm **Bắt đầu Live đọc màn hình** → chọn **TFT Coach Live** → **Bắt đầu phát**, rồi mở game và bật **HUD nổi**. Cứ khoảng 1 giây app đọc vòng, vàng, cấp một lần và tự điền vào bảng. Muốn dừng thì bấm chấm đỏ trên thanh trạng thái. Dòng *OCR* nhỏ hiện chữ app đọc được để dễ kiểm tra.
+- **Live đọc màn hình:** ở mục *Ván của bạn*, bấm **Bắt đầu Live đọc màn hình** → chọn **TFT Coach Live** → **Bắt đầu phát**, rồi mở game và bật **HUD nổi**. Cứ khoảng 1 giây app đọc vòng, vàng, cấp một lần và tự điền vào bảng. Muốn dừng thì bấm chấm đỏ trên thanh trạng thái. Dòng *OCR* nhỏ hiện chữ app đọc được để dễ kiểm tra. Khi đang Live, **AI tự động vẫn chạy lúc bạn ở trong game** (chuyển sang CPU vì iOS không cho dùng GPU khi app ở nền), hỏi lại mỗi khi sang vòng mới hoặc đổi cấp, và đưa câu trả lời lên HUD nổi.
 - **Ván của bạn:** chỉnh **Vòng / Cấp / Vàng / Máu** bằng nút ±, chọn **Trên sàn · Hàng chờ · Shop** rồi chạm ảnh tướng để đánh dấu, giữ lâu để đổi số sao. Vòng, vàng, cấp có thể tự điền bằng Live. Tướng trên sàn, hàng chờ và máu thì bạn chạm để nhập.
 - **Thẻ HUD:** đội, cấp + vòng lên cấp, lời khuyên kinh tế, bàn cờ, mốc kế tiếp, câu AI, rank/vàng/máu. Chạm để mở trang theo cấp.
 - **HUD nổi**, **Báo**, **Thắng / Thua / Ghi trận** (giúp model dự đoán top 4 học theo bạn).

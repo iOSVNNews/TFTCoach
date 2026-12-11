@@ -26,11 +26,16 @@ static NSString *const kSystemKnowledgeEN = @"You are a TFT Set 19 expert. Answe
 // Model dùng chung cho mọi màn hình (không nạp lại khi đổi ngôn ngữ).
 static tft_engine *gEngine = NULL;
 static BOOL gUsingGPU = NO;
+// iOS không cho dùng GPU khi app ở nền. Lúc đang Live (người chơi ở trong game), AI chạy bằng CPU
+// với bản model thứ hai (cùng file, nạp kiểu mmap nên tốn ít RAM thêm). Chỉ truy cập trên hàng đợi AI.
+static tft_engine *gEngineCPU = NULL;
 
 // Một lần chạy AI từ màn hình Coach theo cấp.
 @interface TFTGenJob : NSObject
 @property (nonatomic, strong) NSMutableString *raw;
 @property (nonatomic, copy) void (^update)(NSString *text, BOOL done);
+@property (atomic) BOOL cancelled;   // dừng khi app xuống nền mà job đang chạy GPU
+@property (nonatomic) BOOL gpu;
 @end
 @implementation TFTGenJob
 @end
@@ -50,7 +55,7 @@ static bool OnJobPiece(const char *utf8, void *user) {
         NSString *a = StripThink(job.raw);
         if (job.update) job.update(a.length ? a : TFTL(@"Đang nghĩ…", @"Thinking…"), NO);
     });
-    return true;
+    return !job.cancelled;
 }
 
 // Chuỗi C (UTF-8) → NSString. Không dùng %s trong stringWithFormat: iOS đọc %s theo bảng mã MacRoman
@@ -290,6 +295,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     NSString *_hudAIText;        // câu hướng dẫn ngắn mới nhất của AI (hiện trên HUD/PiP)
     NSString *_lastAIKey;        // đội + cấp + trạng thái lần AI tự chạy gần nhất
     NSTimer *_autoAITimer;
+    TFTGenJob *_currentJob;
     BOOL _autoAI;
     BOOL _autoAIRunning;
     UIButton *_autoAIButton;
@@ -629,6 +635,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     if (_alertsEnabled) [self requestNotificationPermission];
 
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appBackground) name:UIApplicationDidEnterBackgroundNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appActive) name:UIApplicationDidBecomeActiveNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(metaUpdated) name:TFTMetaStoreDidUpdateNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(appForeground) name:UIApplicationWillEnterForegroundNotification object:nil];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(followComp:) name:TFTFollowCompNotification object:nil];
@@ -1023,6 +1030,14 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 
 - (void)appBackground {
     atomic_store(&_stop, true);
+    if (_currentJob.gpu) _currentJob.cancelled = YES;   // GPU không chạy được ở nền
+}
+
+- (void)appActive {
+    // Quay lại app: dùng lại GPU, giải phóng bản CPU cho nhẹ máy.
+    dispatch_async(_queue, ^{
+        if (gEngineCPU) { tft_engine_free(gEngineCPU); gEngineCPU = NULL; }
+    });
 }
 
 - (void)askTapped {
@@ -1425,11 +1440,22 @@ static bool OnPiece(const char *utf8, void *user) {
     job.update = update;
     NSString *sys = TFTIsEnglish() ? kSystemKnowledgeEN : kSystemKnowledge;
     tft_engine *engine = _engine;
+    BOOL background = UIApplication.sharedApplication.applicationState != UIApplicationStateActive;
+    BOOL needCPU = background && gUsingGPU;
+    NSString *modelPath = needCPU ? [self findModelPath] : nil;
+    int maxTokens = background ? 160 : 380;
+    job.gpu = gUsingGPU && !needCPU;
+    _currentJob = job;
     CFTypeRef ctx = CFBridgingRetain(job);
     dispatch_async(_queue, ^{
         char err[256] = {0};
         double tps = 0;
-        int n = tft_engine_generate(engine, sys.UTF8String, prompt.UTF8String, 380, 0.3f, OnJobPiece, (void *)ctx, &tps, err, sizeof err);
+        tft_engine *eng = engine;
+        if (needCPU) {
+            if (!gEngineCPU && modelPath) gEngineCPU = tft_engine_load(modelPath.fileSystemRepresentation, 0, 1536, err, sizeof err);
+            eng = gEngineCPU;
+        }
+        int n = eng ? tft_engine_generate(eng, sys.UTF8String, prompt.UTF8String, maxTokens, 0.3f, OnJobPiece, (void *)ctx, &tps, err, sizeof err) : -1;
         NSString *errMsg = U(err);
         TFTGenJob *j = CFBridgingRelease(ctx);
         dispatch_async(dispatch_get_main_queue(), ^{
@@ -1532,6 +1558,13 @@ static bool OnPiece(const char *utf8, void *user) {
 }
 
 - (NSString *)autoAIKey {
+    if ([TFTScreenLink shared].live) {
+        // Đang Live: vàng đổi liên tục, nên chỉ hỏi lại AI khi sang vòng mới, đổi cấp hoặc đổi tướng.
+        NSArray *lines = [(_input.text ?: @"") componentsSeparatedByString:@"\n"];
+        NSString *rest = lines.count > 1 ? [[lines subarrayWithRange:NSMakeRange(1, lines.count - 1)] componentsJoinedByString:@"\n"] : @"";
+        return [NSString stringWithFormat:@"live|%@|%ld|%@|%lu|%@", _selectedComp.compId ?: @"-", (long)[self effectiveLevel],
+                _statePanel.round, (unsigned long)rest.hash, TFTLangCode()];
+    }
     return [NSString stringWithFormat:@"%@|%ld|%lu|%@", _selectedComp.compId ?: @"-", (long)[self effectiveLevel],
             (unsigned long)(_input.text ?: @"").hash, TFTLangCode()];
 }
@@ -1551,8 +1584,9 @@ static bool OnPiece(const char *utf8, void *user) {
 
 - (void)runAutoAI {
     if (!_autoAI || !_selectedComp || !_engine) return;
-    // Model chạy bằng GPU chỉ khi app đang mở; khi ở nền thì đợi quay lại app.
-    if (UIApplication.sharedApplication.applicationState != UIApplicationStateActive || _busy) {
+    // Khi ở nền chỉ chạy lúc đang Live (AI chuyển sang CPU); không Live thì đợi quay lại app.
+    BOOL active = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
+    if ((!active && ![TFTScreenLink shared].live) || _busy) {
         __weak typeof(self) weakSelf = self;
         _autoAITimer = [NSTimer scheduledTimerWithTimeInterval:4.0 repeats:NO block:^(NSTimer *t) { (void)t; [weakSelf runAutoAI]; }];
         return;
