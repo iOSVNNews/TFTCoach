@@ -1696,23 +1696,36 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
     return -1;
 }
 
-// Đoán đối thủ vòng sau: game không xếp gặp lại những người vừa đấu gần đây (ước tính theo số người còn lại).
+// Đoán đối thủ vòng sau: xét tất cả đối thủ còn sống. Người vừa gặp tỉ lệ thấp (game ít xếp gặp lại ngay),
+// người lâu chưa gặp / chưa gặp lần nào tỉ lệ cao. Tổng = 100%.
 - (NSString *)nextOpponentLine {
     if (_players.count < 3 || !_ownName) return nil;
-    // Chia đều cho tất cả đối thủ còn sống (máu > 0).
-    NSMutableArray *ranks = [NSMutableArray array];
+    NSMutableArray *opps = [NSMutableArray array];
     for (NSUInteger i = 0; i < _players.count; i++) {
         NSString *n = _players[i][@"name"];
-        if ([self name:n matches:_ownName]) continue;
-        NSInteger hp = [_players[i][@"hp"] integerValue];
-        if (hp == 0) continue;
-        [ranks addObject:@(i + 1)];
+        if ([self name:n matches:_ownName] || [_players[i][@"hp"] integerValue] == 0) continue;
+        [opps addObject:@[n, @(i + 1)]];
     }
-    if (!ranks.count) return nil;
-    NSMutableArray *rs = [NSMutableArray array];
-    for (NSNumber *r in ranks) [rs addObject:r.stringValue];
-    return [NSString stringWithFormat:TFTL(@"⚔ Sắp gặp: top %@ (~%.0f%% mỗi người)", @"⚔ Next: top %@ (~%.0f%% each)"),
-            [rs componentsJoinedByString:@" · "], 100.0 / ranks.count];
+    if (!opps.count) return nil;
+    NSInteger window = MAX(1, ((NSInteger)opps.count) / 2);   // số vòng "nguội" sau khi gặp
+    NSMutableArray *rows = [NSMutableArray array];
+    double total = 0;
+    for (NSArray *o in opps) {
+        NSInteger since = -1;   // số trận kể từ lần gặp gần nhất (0 = vừa gặp)
+        for (NSInteger k = (NSInteger)_oppHistory.count - 1; k >= 0; k--) {
+            if ([self name:_oppHistory[k] matches:o[0]]) { since = (NSInteger)_oppHistory.count - 1 - k; break; }
+        }
+        double w = since < 0 ? 1.0 : MAX(0.05, MIN(1.0, (double)since / window));
+        total += w;
+        [rows addObject:@[o[1], @(w)]];
+    }
+    [rows sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) { return [b[1] compare:a[1]]; }];
+    NSMutableArray *parts = [NSMutableArray array];
+    for (NSArray *r in rows) {
+        if (parts.count >= 4) break;
+        [parts addObject:[NSString stringWithFormat:@"top %@ ~%.0f%%", r[0], 100.0 * [r[1] doubleValue] / total]];
+    }
+    return [NSString stringWithFormat:TFTL(@"⚔ Sắp gặp: %@", @"⚔ Next: %@"), [parts componentsJoinedByString:@" · "]];
 }
 
 // Màn "Chọn Một" trang bị (Tạo Tác, Ánh Sáng, rương đồ, đồ thường): dò tên, xếp hạng theo đội đang theo.
