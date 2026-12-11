@@ -1740,6 +1740,7 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
     }
     (void)total;
     [rows sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) { return [b[1] compare:a[1]]; }];
+    if ([rows.firstObject[1] doubleValue] - [rows.lastObject[1] doubleValue] < 0.01) return nil;   // ai cũng như nhau: chưa đoán được
     // Gọn: chỉ người có khả năng gặp ≥ 50% (người vừa gặp thấp nên không hiện), tối đa 4 người.
     NSMutableArray *parts = [NSMutableArray array];
     for (NSArray *r in rows) {
@@ -1830,11 +1831,23 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
         NSString *t = FoldName(e[0]);
         if (t.length < 4) continue;
         NSArray *hit = byName[t];
+        BOOL exact = hit != nil;
         if (!hit) for (NSString *k in byName) if (FuzzyName(t, k)) { hit = byName[k]; break; }
         if (!hit || [used containsObject:[hit[0] name]]) continue;
         [used addObject:[hit[0] name]];
-        [found addObject:@{@"item": hit[0], @"group": hit[1], @"x": e[1]}];
+        [found addObject:@{@"item": hit[0], @"group": hit[1], @"x": e[1], @"y": e[2], @"exact": @(exact)}];
     }
+    if (found.count < 2) return;
+    // Chỉ giữ tên nằm cùng hàng thẻ (tên các lựa chọn thẳng hàng), ưu tiên hàng có nhiều tên khớp chính xác.
+    NSDictionary *bestRow = nil; NSUInteger bestCount = 0;
+    for (NSDictionary *f in found) {
+        NSUInteger c = 0;
+        for (NSDictionary *g in found) if (fabs([g[@"y"] doubleValue] - [f[@"y"] doubleValue]) < 0.04) c += [g[@"exact"] boolValue] ? 2 : 1;
+        if (c > bestCount) { bestCount = c; bestRow = f; }
+    }
+    NSMutableArray *row = [NSMutableArray array];
+    for (NSDictionary *g in found) if (fabs([g[@"y"] doubleValue] - [bestRow[@"y"] doubleValue]) < 0.04) [row addObject:g];
+    found = row;
     if (found.count < 2) return;
     double minX = 1, maxX = 0;
     for (NSDictionary *f in found) { minX = MIN(minX, [f[@"x"] doubleValue]); maxX = MAX(maxX, [f[@"x"] doubleValue]); }
@@ -1852,13 +1865,28 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
         }
     }
     NSString *carry = _selectedComp.carryName;
+    // Món thành phần: có ghép được món đội cần không (carry trước)?
+    NSMutableDictionary<NSString *, NSArray *> *craft = [NSMutableDictionary dictionary];   // khoá thành phần → [món, tướng]
+    for (TFTMetaItem *full in cat[@"normal"]) {
+        NSString *who = want[FoldName(full.name)];
+        if (!who) continue;
+        for (TFTMetaItem *c in full.components) {
+            NSArray *cur = craft[c.key];
+            if (!cur || ([who isEqualToString:carry] && ![cur[1] isEqualToString:carry])) craft[c.key] = @[full, who];
+        }
+    }
     NSMutableArray *ranked = [NSMutableArray array];
     for (NSDictionary *f in found) {
         TFTMetaItem *it = f[@"item"];
         NSString *who = want[FoldName(it.name)];
         NSInteger score = who ? ([who isEqualToString:carry] ? 100 : 90) : 0;
+        if (!score && [f[@"group"] isEqualToString:@"component"] && craft[it.key]) {
+            NSArray *cr = craft[it.key];
+            score = [cr[1] isEqualToString:carry] ? 85 : 75;
+            who = [NSString stringWithFormat:TFTL(@"%@ để ghép %@", @"%@ to build %@"), cr[1], [cr[0] name]];
+        }
         if (!score) score = [f[@"group"] isEqualToString:@"radiant"] ? 60 : [f[@"group"] isEqualToString:@"artifact"] ? 50 : [f[@"group"] isEqualToString:@"normal"] ? 40 : 30;
-        NSString *why = who ? [NSString stringWithFormat:TFTL(@"cho %@", @"for %@"), who]
+        NSString *why = who ? ([who containsString:TFTL(@"để ghép", @"to build")] ? [NSString stringWithFormat:TFTL(@"cho %@", @"for %@"), who] : [NSString stringWithFormat:TFTL(@"cho %@", @"for %@"), who])
                             : ([f[@"group"] isEqualToString:@"emblem"] ? TFTL(@"Ấn — chỉ lấy nếu hợp tộc đội", @"emblem — only if it fits") :
                                carry.length ? [NSString stringWithFormat:TFTL(@"đưa %@", @"give to %@"), carry] : @"");
         [ranked addObject:@{@"name": it.name, @"score": @(score), @"why": why}];
@@ -1958,6 +1986,14 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
     return 5 + interest + streakBonus;
 }
 
+- (NSString *)incomeShort {
+    NSInteger inc = [self incomeEstimate];
+    if (inc < 0) return nil;
+    NSString *st = _streak > 0 ? [NSString stringWithFormat:TFTL(@"🔥 Thắng %ld", @"🔥 W%ld"), (long)_streak]
+                 : (_streak < 0 ? [NSString stringWithFormat:TFTL(@"❄️ Thua %ld", @"❄️ L%ld"), (long)-_streak] : TFTL(@"Chưa chuỗi", @"No streak"));
+    return [NSString stringWithFormat:TFTL(@"%@ · +%ld vàng/vòng", @"%@ · +%ld gold/round"), st, (long)inc];
+}
+
 - (NSString *)incomeLine {
     NSInteger gold = _parsed.valid ? _parsed.gold : _statePanel.gold;
     NSInteger inc = [self incomeEstimate];
@@ -2052,6 +2088,11 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
     if (!_tlMode || CFAbsoluteTimeGetCurrent() - _tlAt > 25) return nil;
     NSInteger lvl = _statePanel.level > 0 ? _statePanel.level : 3;
     double my = _myScore > 0 ? _myScore : lvl * 1.2 + 2;
+    // Bổ sung: cấp so với mốc chuẩn của vòng, chuỗi thắng/thua.
+    NSArray *rp = [_statePanel.round componentsSeparatedByString:@"-"];
+    NSInteger stage = rp.count == 2 ? [rp[0] integerValue] : 2;
+    NSInteger expectLvl = stage <= 1 ? 3 : (stage == 2 ? 4 : (stage == 3 ? 6 : (stage == 4 ? 7 : 8)));
+    my += (lvl - expectLvl) * 0.9 + MAX(-3, MIN(3, _streak)) * 0.4;
     if ([_tlMode isEqualToString:@"pve"]) {
         double p = MIN(97, 80 + my * 1.5);
         return [NSString stringWithFormat:TFTL(@"🏆 TL vs quái %.0f%%", @"🏆 WR vs PvE %.0f%%"), p];
@@ -2060,17 +2101,29 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
     NSNumber *os = _oppScore[_tlTarget];
     double opp;
     if (os) opp = os.doubleValue;
-    else {   // chưa xem sân họ: ước tính theo chênh lệch máu
+    else {   // chưa xem sân họ: ước tính theo máu và hạng (người đứng trên thường mạnh hơn)
         NSInteger oh = -1;
         for (NSDictionary *p in _players) if ([self name:p[@"name"] matches:_tlTarget]) oh = [p[@"hp"] integerValue];
         NSInteger mh = [self myHP];
-        opp = my + ((oh >= 0 && mh >= 0) ? (oh - mh) / 15.0 : 0);
+        NSInteger orank = [self rankOf:_tlTarget], mrank = [self myPlace];
+        double base = _myScore > 0 ? _myScore : lvl * 1.2 + 2;
+        opp = base + ((oh >= 0 && mh >= 0) ? (oh - mh) / 12.0 : 0) + ((orank && mrank) ? (mrank - orank) * 0.35 : 0);
     }
     double p = 100.0 / (1.0 + exp(-(my - opp) / 2.5));
     p = MAX(5, MIN(95, p));
     NSInteger rank = [self rankOf:_tlTarget];
     NSString *who = rank ? [NSString stringWithFormat:@"Top %ld", (long)rank] : _tlTarget;
     return [NSString stringWithFormat:TFTL(@"🏆 TL vs %@ %.0f%%%@", @"🏆 WR vs %@ %.0f%%%@"), who, p, os ? @"" : TFTL(@" (ước tính)", @" (est.)")];
+}
+
+// Câu AI vô ích (chỉ nhắc tên đội / carry, không có việc cần làm) thì không hiện.
+- (BOOL)aiTextIsGeneric:(NSString *)t {
+    NSString *f = FoldName(t);
+    NSArray *actions = @[@"mua", @"ban", @"roll", @"len", @"giu", @"ghep", @"xep", @"dat", @"lay", @"chon", @"doi", @"buy", @"sell", @"level", @"hold", @"save", @"place", @"pick", @"take", @"slam"];
+    BOOL hasAction = NO;
+    for (NSString *a in actions) if ([f containsString:a]) { hasAction = YES; break; }
+    BOOL restates = [f containsString:@"doidangtheo"] || [f containsString:@"carrychinh"] || [f containsString:@"followingcomp"];
+    return restates && !hasAction;
 }
 
 // Tỉ lệ thắng của bạn trong ván đang chơi.
@@ -2157,6 +2210,7 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
         case TFT_ECON_LEVEL: m.alertColor = [UIColor colorWithRed:0.47 green:0.73 blue:1.0 alpha:1]; break;
         default: m.alertColor = [UIColor colorWithRed:0.38 green:0.88 blue:0.56 alpha:1]; break;
     }
+    if (_hudAIText.length && [self aiTextIsGeneric:_hudAIText]) _hudAIText = nil;   // AI chỉ nhắc lại tên đội: ẩn
     if (_autoAIRunning) m.decision = TFTL(@"AI: đang nghĩ hướng dẫn cho cấp này…", @"AI: thinking about this level…");
     else if (_hudAIText.length) m.decision = [@"AI: " stringByAppendingString:_hudAIText];
     else if (_lastDecision.length) m.decision = [@"AI: " stringByAppendingString:_lastDecision];
@@ -2249,27 +2303,48 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
     m.hp = [self myHP];
     NSString *opp = [self nextOpponentLine];
     if (opp) m.footer = m.footer.length ? [NSString stringWithFormat:@"%@ · ⚔ %@", m.footer, opp] : [@"⚔ " stringByAppendingString:opp];
-    NSString *inc = [self incomeLine];
+    // ===== Sắp xếp gợi ý theo ưu tiên, tối đa 3 dòng =====
     NSString *shopLine = [self shopAdviceLine];
-    if (shopLine) [shortAdv insertObject:shopLine atIndex:0];
-    if (inc) m.footer = m.footer.length ? [NSString stringWithFormat:@"%@\n%@", inc, m.footer] : inc;
-    if (!_selectedComp) m.alert = TFTL(@"Chưa chọn đội — mở app chọn đội meta", @"No comp yet — open the app to pick one");
-    NSUInteger events = (shopLine ? 1 : 0) + ((_augOffer.count && CFAbsoluteTimeGetCurrent() - _augOfferAt < 15) ? 1 : 0);
+    BOOL itemEvt = _itemOffer.count && CFAbsoluteTimeGetCurrent() - _itemOfferAt < 20;
+    BOOL augEvt = !itemEvt && _augOffer.count && CFAbsoluteTimeGetCurrent() - _augOfferAt < 15;
+    BOOL carouselEvt = _selectedComp && TFTIsCarouselRound(m.round);
+    NSString *stepLine = nil, *thenLine = nil, *grabLine = nil;
+    NSMutableArray *advLines = [NSMutableArray array];
+    for (NSString *a in shortAdv) {
+        if ([a hasPrefix:@"🎠"] || [a hasPrefix:@"✨"] || [a hasPrefix:@"⏭"]) { if (!stepLine) stepLine = a; }
+        else if ([a hasPrefix:TFTL(@"Sau đó", @"Then")]) { if (!thenLine) thenLine = a; }
+        else if ([a hasPrefix:@"🎯"]) { if (!grabLine) grabLine = a; }
+        else if (![a hasPrefix:@"🎒"]) [advLines addObject:a];
+    }
+    NSMutableArray *lines = [NSMutableArray array];
+    // 1) việc gấp: chọn trang bị / chọn lõi / đi chợ / shop đang mở
+    if ((itemEvt || augEvt) && thenLine) [lines addObject:thenLine];
+    if (carouselEvt && grabLine) [lines addObject:grabLine];
+    if (shopLine && !itemEvt && !augEvt) [lines addObject:shopLine];
+    // 2) lên cấp, ghép đồ, xếp đội
     NSString *lvl = [self levelUpLine:m.level round:m.round gold:m.gold];
-    if (lvl) [shortAdv insertObject:lvl atIndex:MIN(events, shortAdv.count)];
-    NSString *pos = [self positioningLine:m.level];
-    if (pos) [shortAdv insertObject:pos atIndex:MIN(events + (lvl ? 1 : 0), shortAdv.count)];
+    if (lvl && !itemEvt && !augEvt) [lines addObject:lvl];
     NSString *bl = [self benchLine];
-    if (bl) [shortAdv insertObject:bl atIndex:MIN(events, shortAdv.count)];
-    // Tướng cần mở khoá trong đội: nhắc điều kiện mở khoá (đến khi có trên bàn).
+    if (bl) [lines addObject:bl];
+    NSString *pos = [self positioningLine:m.level];
+    if (pos && !shopLine && !itemEvt && !augEvt) [lines addObject:pos];
+    // 3) khi còn chỗ: mở khoá tướng, mốc vòng sau, gợi ý mua bán khác
     for (TFTMetaUnit *u in ([_guide boardForLevel:m.level > 0 ? m.level : 8] ?: _selectedComp.units)) {
         if (!u.unlock.length) continue;
-        NSString *ul = [NSString stringWithFormat:TFTL(@"🔓 Mở khoá %@: %@", @"🔓 Unlock %@: %@"), u.name, u.unlock];
-        [shortAdv insertObject:ul atIndex:MIN(events + 1, shortAdv.count)];
+        [lines addObject:[NSString stringWithFormat:TFTL(@"🔓 Mở khoá %@: %@", @"🔓 Unlock %@: %@"), u.name, u.unlock]];
         break;
     }
-    if (shortAdv.count > 4) [shortAdv removeObjectsInRange:NSMakeRange(4, shortAdv.count - 4)];
-    m.metaLine = [shortAdv componentsJoinedByString:@"\n"];   // mỗi gợi ý 1 dòng, hiện đủ chữ
+    if (stepLine && !augEvt && !itemEvt) [lines addObject:stepLine];
+    if (!shopLine) [lines addObjectsFromArray:advLines];
+    if (lines.count > 3) [lines removeObjectsInRange:NSMakeRange(3, lines.count - 3)];
+    if (!_selectedComp) m.alert = TFTL(@"Chưa chọn đội — mở app chọn đội meta", @"No comp yet — open the app to pick one");
+    m.metaLine = [lines componentsJoinedByString:@"\n"];
+    // Dòng cuối gọn: chuỗi · vàng cuối vòng · TL · đối thủ
+    NSMutableArray *foot = [NSMutableArray array];
+    NSString *inc = [self incomeShort];
+    if (inc) [foot addObject:inc];
+    if (m.footer.length) [foot addObject:m.footer];
+    m.footer = [foot componentsJoinedByString:@" · "];
 
     // Giữ ổn định: chỉ đổi lời khuyên khi tình huống đổi (vòng, cấp, mốc 10 vàng, shop, lõi, hạng, câu AI).
     NSString *key = [NSString stringWithFormat:@"%@|%ld|%ld|%ld|%ld|%@|%d|%ld|%@|%lu|%@",
