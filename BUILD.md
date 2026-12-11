@@ -46,7 +46,7 @@ clang++ $T -fuse-ld=lld -stdlib=libc++ -dead_strip \
   -framework CoreMedia -framework CoreVideo -framework UserNotifications \
   -Wl,-adhoc_codesign -o out/TFTCoach
 
-python3 package.py   # makes out/ipa/TFTCoach-Lite.ipa (and TFTCoach-Full.ipa if model exists)
+python3 package.py   # makes out/ipa/TFTCoach.ipa (and TFTCoach-Full.ipa if model exists)
 ```
 
 ## 2. Build Optional Tweak Overlay Dylib (`TFTCoachTweak.dylib`)

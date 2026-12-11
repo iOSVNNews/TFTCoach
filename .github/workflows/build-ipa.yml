@@ -59,7 +59,7 @@ jobs:
             -DLLAMA_BUILD_COMMON=OFF
           ninja -C llama-ios llama
 
-      - name: Compile and link TFTCoach app & tweak dylib
+      - name: Compile and link TFTCoach app
         run: |
           SDK="$(xcrun --sdk iphoneos --show-sdk-path)"
           mkdir -p out
@@ -69,13 +69,13 @@ jobs:
           xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/main.m             -o out/main.o
           xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_hud_overlay.m  -o out/tft_hud_overlay.o
           xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_pip_overlay.m  -o out/tft_pip_overlay.o
-          xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_tweak_entry.m  -o out/tft_tweak_entry.o
           xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_meta_store.m   -o out/tft_meta_store.o
           xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_comp_views.m   -o out/tft_comp_views.o
           xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_coach_screen.m -o out/tft_coach_screen.o
           xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_lang.m         -o out/tft_lang.o
           xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_screen_link.m  -o out/tft_screen_link.o
           xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_brand.m        -o out/tft_brand.o
+          xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_comp_builder.m -o out/tft_comp_builder.o
           xcrun --sdk iphoneos clang++ $T $I -std=c++17 -O2 -c src/tft_engine.cpp       -o out/tft_engine.o
           xcrun --sdk iphoneos clang++ $T $I -std=c++17 -O2 -c src/tft_predictor.cpp    -o out/tft_predictor.o
           xcrun --sdk iphoneos clang++ $T $I -std=c++17 -O2 -c src/tft_hook_bridge.cpp  -o out/tft_hook_bridge.o
@@ -84,7 +84,7 @@ jobs:
           LLAMA_LIBS="llama-ios/src/libllama.a llama-ios/ggml/src/libggml.a llama-ios/ggml/src/ggml-metal/libggml-metal.a llama-ios/ggml/src/libggml-cpu.a llama-ios/ggml/src/libggml-base.a"
 
           xcrun --sdk iphoneos clang++ $T -Wl,-dead_strip \
-            out/main.o out/tft_hud_overlay.o out/tft_pip_overlay.o out/tft_meta_store.o out/tft_comp_views.o out/tft_coach_screen.o out/tft_lang.o out/tft_screen_link.o out/tft_brand.o \
+            out/main.o out/tft_hud_overlay.o out/tft_pip_overlay.o out/tft_meta_store.o out/tft_comp_views.o out/tft_coach_screen.o out/tft_lang.o out/tft_screen_link.o out/tft_brand.o out/tft_comp_builder.o \
             out/tft_engine.o out/tft_predictor.o out/tft_hook_bridge.o out/tft_comp_advisor.o \
             $LLAMA_LIBS \
             -framework UIKit -framework Foundation -framework Metal -framework MetalKit -framework Accelerate \
@@ -100,28 +100,18 @@ jobs:
             -o out/TFTScreenReader
           codesign --force --sign - out/TFTScreenReader
 
-          xcrun --sdk iphoneos clang++ $T -shared -Wl,-dead_strip \
-            out/tft_tweak_entry.o out/tft_hud_overlay.o \
-            out/tft_engine.o out/tft_predictor.o out/tft_hook_bridge.o out/tft_comp_advisor.o \
-            $LLAMA_LIBS \
-            -framework UIKit -framework Foundation -framework Metal -framework MetalKit -framework Accelerate \
-            -framework CoreGraphics -framework QuartzCore \
-            -Wl,-install_name,@rpath/TFTCoachTweak.dylib \
-            -o out/TFTCoachTweak.dylib
-          codesign --force --sign - out/TFTCoachTweak.dylib
 
-      - name: Package TFTCoach-Lite.ipa
+      - name: Package TFTCoach.ipa
         run: |
           .venv/bin/python3 package.py
-          ls -lh out/ipa/ out/TFTCoachTweak.dylib
+          ls -lh out/ipa/
 
       - name: Upload build artifacts
         uses: actions/upload-artifact@v4
         with:
           name: tftcoach-ios-build
           path: |
-            out/ipa/TFTCoach-Lite.ipa
-            out/TFTCoachTweak.dylib
+            out/ipa/TFTCoach.ipa
             out/ipa/icon-preview.png
 
       - name: Publish GitHub Release
@@ -132,11 +122,10 @@ jobs:
           TAG="v1.0.${{ github.run_number }}"
           SHORT="$(git rev-parse --short HEAD)"
           MSG="$(git log -1 --pretty=%s)"
-          printf 'TFTCoach build #%s (commit %s)\n\n%s\n\n- TFTCoach-Lite.ipa: app (sideload bằng TrollStore/Sideloadly/ESign)\n- TFTCoachTweak.dylib: tweak để inject vào TFT\n' \
+          printf 'TFTCoach build #%s (commit %s)\n\n%s\n\n- TFTCoach.ipa: app (sideload bằng TrollStore/Sideloadly/ESign)\n' \
             "${{ github.run_number }}" "$SHORT" "$MSG" > release-notes.md
           gh release create "$TAG" \
-            out/ipa/TFTCoach-Lite.ipa \
-            out/TFTCoachTweak.dylib \
+            out/ipa/TFTCoach.ipa \
             --repo "${{ github.repository }}" \
             --target "${{ github.sha }}" \
             --title "TFTCoach $TAG" \

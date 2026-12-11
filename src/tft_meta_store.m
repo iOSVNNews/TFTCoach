@@ -459,7 +459,69 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
 
 - (TFTMetaComp *)compWithId:(NSString *)compId {
     for (TFTMetaComp *c in self.comps) if ([c.compId isEqualToString:compId]) return c;
+    for (TFTMetaComp *c in self.customComps) if ([c.compId isEqualToString:compId]) return c;
     return nil;
+}
+
+- (NSArray<TFTMetaComp *> *)customComps {
+    NSMutableArray *out = [NSMutableArray array];
+    for (id d in Arr([NSUserDefaults.standardUserDefaults arrayForKey:@"customComps"])) {
+        TFTMetaComp *c = [TFTMetaComp compFromDictionary:Dict(d)];
+        if (c) [out addObject:c];
+    }
+    return out;
+}
+
+- (void)saveCustomComp:(TFTMetaComp *)comp {
+    NSMutableArray *arr = [Arr([NSUserDefaults.standardUserDefaults arrayForKey:@"customComps"]) mutableCopy];
+    NSUInteger idx = NSNotFound;
+    for (NSUInteger i = 0; i < arr.count; i++) if ([Str(Dict(arr[i])[@"id"]) isEqualToString:comp.compId] || [Str(Dict(arr[i])[@"compId"]) isEqualToString:comp.compId]) idx = i;
+    NSDictionary *d = [comp dictionary];
+    if (idx == NSNotFound) [arr insertObject:d atIndex:0]; else arr[idx] = d;
+    [NSUserDefaults.standardUserDefaults setObject:arr forKey:@"customComps"];
+}
+
+- (void)deleteCustomComp:(NSString *)compId {
+    NSMutableArray *arr = [Arr([NSUserDefaults.standardUserDefaults arrayForKey:@"customComps"]) mutableCopy];
+    NSIndexSet *rm = [arr indexesOfObjectsPassingTest:^BOOL(id d, NSUInteger i, BOOL *stop) {
+        return [Str(Dict(d)[@"id"]) isEqualToString:compId] || [Str(Dict(d)[@"compId"]) isEqualToString:compId];
+    }];
+    [arr removeObjectsAtIndexes:rm];
+    [NSUserDefaults.standardUserDefaults setObject:arr forKey:@"customComps"];
+}
+
+- (NSDictionary<NSString *, NSArray<TFTMetaItem *> *> *)itemCatalog {
+    NSMutableDictionary *ref = [NSMutableDictionary dictionary];
+    for (id x in Arr(_lookup[@"items"])) ref[Str(Dict(x)[@"apiName"])] = x;
+    NSMutableArray *normal = [NSMutableArray array], *radiant = [NSMutableArray array], *artifact = [NSMutableArray array], *emblem = [NSMutableArray array];
+    for (id x in Arr(_lookup[@"items"])) {
+        NSDictionary *d = Dict(x);
+        NSString *api = Str(d[@"apiName"]), *name = Str(d[@"name"]);
+        if (!api.length || name.length < 2) continue;
+        NSString *low = api.lowercaseString;
+        if ([low containsString:@"tutorial"] || [low containsString:@"debug"] || [low containsString:@"consumable"] || [low containsString:@"augment"]) continue;
+        NSArray *comp = Arr(d[@"composition"]);
+        TFTMetaItem *it = [TFTMetaItem new];
+        it.key = api;
+        it.name = name;
+        it.imageURL = [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/items/%@.png", low];
+        NSMutableArray *parts = [NSMutableArray array];
+        for (id ck in comp) {
+            NSDictionary *cd = Dict(ref[Str(ck)]);
+            TFTMetaItem *c = [TFTMetaItem new];
+            c.key = Str(ck); c.name = Str(cd[@"name"]);
+            c.imageURL = [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/items/%@.png", c.key.lowercaseString];
+            [parts addObject:c];
+        }
+        it.components = parts;
+        if ([low containsString:@"radiant"]) [radiant addObject:it];
+        else if ([low containsString:@"artifact"] || [low containsString:@"ornn"]) [artifact addObject:it];
+        else if ([low containsString:@"emblem"]) [emblem addObject:it];
+        else if (comp.count == 2) [normal addObject:it];
+    }
+    NSComparator byName = ^NSComparisonResult(TFTMetaItem *a, TFTMetaItem *b) { return [a.name localizedCompare:b.name]; };
+    return @{@"normal": [normal sortedArrayUsingComparator:byName], @"radiant": [radiant sortedArrayUsingComparator:byName],
+             @"artifact": [artifact sortedArrayUsingComparator:byName], @"emblem": [emblem sortedArrayUsingComparator:byName]};
 }
 
 - (NSString *)updatedAgoText {
@@ -988,7 +1050,10 @@ static BOOL HasTankItem(TFTMetaUnit *u) {
         NSInteger cost = [d[@"cost"] integerValue];
         NSString *name = Str(d[@"name"]), *key = Str(d[@"apiName"]);
         if (cost < 1 || cost > 5 || name.length < 2 || !Arr(d[@"traits"]).count) continue;
-        [out addObject:@{@"name": name, @"key": key, @"cost": @(cost)}];
+        NSString *tags = [[Arr(d[@"roleTags"]) componentsJoinedByString:@" "] stringByAppendingString:Str(d[@"role"])].lowercaseString;
+        NSString *role = [tags containsString:@"tank"] ? @"tank" : [tags containsString:@"assassin"] ? @"assassin" :
+                         [tags containsString:@"fighter"] ? @"fighter" : @"carry";
+        [out addObject:@{@"name": name, @"key": key, @"cost": @(cost), @"role": role}];
     }
     return out;
 }
@@ -1165,6 +1230,26 @@ static BOOL HasTankItem(TFTMetaUnit *u) {
     TFTCompGuide *cached = _guides[comp.compId];
     if (cached && -[cached.fetched timeIntervalSinceNow] < 6 * 3600) { done(cached); return; }
 
+    // Đội tự build: giữ đúng đội của bạn (đội cuối + các cấp suy ra), mượn lịch lên cấp / roll / lõi của đội meta gần giống nhất.
+    if ([comp.source isEqualToString:@"custom"]) {
+        TFTCompGuide *mine = [self fallbackGuideForComp:comp];
+        double sc = 0;
+        TFTMetaComp *near = [self closestMetaTFTCompTo:comp score:&sc];
+        if (!near || sc < 0.3) {
+            mine.note = TFTL(@"Đội tự build · hướng dẫn suy ra từ đội của bạn", @"Custom comp · guide derived from your board");
+            dispatch_async(dispatch_get_main_queue(), ^{ done(mine); });
+            return;
+        }
+        [self loadGuideForComp:near done:^(TFTCompGuide *g) {
+            if (g.timing.count) mine.timing = g.timing;
+            if (g.rollLevel) mine.rollLevel = g.rollLevel;
+            if (g.augments.count) mine.augments = g.augments;
+            if (g.generalAugments.count) mine.generalAugments = g.generalAugments;
+            mine.note = [NSString stringWithFormat:TFTL(@"Đội tự build · lịch lên cấp, roll, lõi theo đội gần giống: %@", @"Custom comp · levelling, roll and augments from closest comp: %@"), near.name];
+            done(mine);
+        }];
+        return;
+    }
     TFTMetaComp *source = comp;
     NSString *note = TFTL(@"MetaTFT · dữ liệu trận Bạch Kim+", @"MetaTFT · Platinum+ match data");
     if (![comp.source isEqualToString:@"MetaTFT"]) {

@@ -43,6 +43,7 @@
 | 💰 | **Lãi vàng thời gian thực** | Lãi hiện tại, vàng dự kiến vòng sau (5 cơ bản + lãi + chuỗi thắng/thua), còn thiếu bao nhiêu tới mốc lãi kế tiếp. |
 | 🥇 | **Hạng & đối thủ** | Đọc danh sách người chơi bên phải: bạn đang **Top mấy**, còn bao nhiêu máu, và **đoán sẽ gặp top mấy** ở vòng sau kèm % (ước tính theo luật không gặp lại đối thủ vừa đấu). |
 | ✨ | **Chọn thẻ lõi** | Lúc chọn lõi, Live đọc tên 3 thẻ và khuyên chọn thẻ hợp đội đang theo, nếu không có thì theo bậc S/A/B của MetaTFT. |
+| 🔨 | **Tự build đội hình** | Chọn tướng theo giá, ghép trang bị thường / Ánh Sáng / Tạo Tác / Ấn, tự xếp ô, lưu nhiều đội. Bấm *Theo đội này* là HUD và AI hướng dẫn theo đội của bạn (mượn lịch lên cấp, roll, lõi của đội meta gần giống nhất). |
 | 🏆 | **Thành tích thật** | Live tự ghi thắng/thua từng vòng và hạng cuối trận. HUD hiện tỉ lệ thắng ván này, hạng trung bình, % Top 4, số lần Top 1. |
 | 🎠 | **Vòng đi chợ** | Tới vòng 2-4, 3-4, 4-4… HUD chuyển sang chế độ đi chợ: đồ nên lấy theo thứ tự, tướng nên bắt; AI trả lời riêng cho lượt chọn. |
 | 🎮 | **Ván của bạn** | Nhập nhanh vòng, cấp, vàng, máu bằng nút ± và chạm ảnh tướng để đánh dấu Trên sàn / Hàng chờ / Shop (giữ lâu để đổi sao). Lời khuyên, HUD và AI cập nhật ngay. |
@@ -52,16 +53,15 @@
 
 ## ✦ Cài đặt
 
-1. Mở trang [**Releases**](https://github.com/iOSVNNews/TFTCoach/releases/latest), tải **`TFTCoach-Lite.ipa`**.
+1. Mở trang [**Releases**](https://github.com/iOSVNNews/TFTCoach/releases/latest), tải **`TFTCoach.ipa`**.
 2. Cài bằng **TrollStore**, **Sideloadly** hoặc **ESign**.
 3. Mở app, sang tab **HUD & AI**, bấm **Tải model (610 MB)**. Chỉ tải một lần, nhớ giữ app mở.
-   > Cách khác: chép `tft-qwen3-0.6b-q8_0.gguf` vào **Tệp › Trên iPhone › TFT Coach** rồi mở lại app.
+   > Cách khác: bấm **Chọn file model (.gguf)** và chọn file `tft-qwen3-0.6b-q8_0.gguf` trong app Tệp.
 4. Yêu cầu **iOS 15 trở lên**. Máy có GPU Metal chạy nhanh hơn; máy cũ tự chuyển sang CPU.
 
 | File trong Release | Dùng cho |
 |---|---|
-| `TFTCoach-Lite.ipa` | App chính. Đây là file bạn cần. |
-| `TFTCoachTweak.dylib` | Chỉ cho máy jailbreak/TrollStore muốn gắn HUD thẳng vào game. |
+| `TFTCoach.ipa` | App chính. Đây là file bạn cần. |
 
 ## ✦ Hướng dẫn sử dụng
 
@@ -104,12 +104,6 @@ Kéo đi đâu cũng được, tự bám mép. Chạm để mở ngay trang chi 
 Dữ liệu được lưu lại trong máy, nên **không có mạng vẫn xem được** lần tải gần nhất.
 
 ## ✦ Câu hỏi thường gặp
-
-<details>
-<summary><b>Vì sao IPA chỉ ~3 MB mà tweak ~12 MB?</b></summary>
-
-Cả hai đều chứa llama.cpp. IPA là file zip nên được nén lại, còn `.dylib` để nguyên. Model 610 MB không nằm trong IPA mà được tải ở lần mở đầu tiên.
-</details>
 
 <details>
 <summary><b>Khung nổi không hiện?</b></summary>
@@ -165,7 +159,7 @@ flowchart LR
 
 ## ✦ Build
 
-- **Tự động:** mỗi lần push lên `main`, [GitHub Actions](.github/workflows/build-ipa.yml) build trên macOS và tạo Release mới có IPA + dylib.
+- **Tự động:** mỗi lần push lên `main`, [GitHub Actions](.github/workflows/build-ipa.yml) build trên macOS và tạo Release mới có file `TFTCoach.ipa`.
 - **Bằng tay trên Linux (không cần Mac):** xem [BUILD.md](BUILD.md).
 
 ## ✦ Bản quyền
@@ -194,6 +188,6 @@ TFT Coach © iOSVN. Dấu bản quyền được mã hoá trong app và tự ki�
 - **On-device AI** that runs automatically (round, gold and level come from Live), grounded in the comp you follow, plus buy/sell/field tips read from your game state.
 - **Real-time economy** advice, a **floating HUD** (Picture in Picture) over the game, and a full **Vietnamese / English** UI.
 
-**Install:** download `TFTCoach-Lite.ipa` from [Releases](https://github.com/iOSVNNews/TFTCoach/releases/latest), sideload it (TrollStore, Sideloadly, ESign…), then tap **Download model (610 MB)** on first launch. Requires iOS 15+.
+**Install:** download `TFTCoach.ipa` from [Releases](https://github.com/iOSVNNews/TFTCoach/releases/latest), sideload it (TrollStore, Sideloadly, ESign…), then tap **Download model (610 MB)** on first launch. Requires iOS 15+.
 
 Unofficial project, not affiliated with Riot Games.

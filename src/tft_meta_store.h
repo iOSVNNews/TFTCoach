@@ -101,6 +101,12 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 - (NSArray<NSDictionary *> *)allChampions;
 // Mọi lõi: @[@{name, key, rarity, tier}] (tier = hạng S/A/B… từ MetaTFT nếu có) — dùng để đọc thẻ lõi khi chọn.
 - (NSArray<NSDictionary *> *)allAugments;
+// Trang bị hoàn chỉnh theo nhóm: @{@"normal"|@"radiant"|@"artifact"|@"emblem": @[TFTMetaItem]}
+- (NSDictionary<NSString *, NSArray<TFTMetaItem *> *> *)itemCatalog;
+// Đội tự build (lưu trong máy).
+- (NSArray<TFTMetaComp *> *)customComps;
+- (void)saveCustomComp:(TFTMetaComp *)comp;
+- (void)deleteCustomComp:(NSString *)compId;
 @end
 
 NS_ASSUME_NONNULL_END

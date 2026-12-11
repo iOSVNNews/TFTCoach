@@ -213,7 +213,7 @@ def build(name, with_model):
 
 
 if __name__ == "__main__":
-    build("TFTCoach-Lite", False)
+    build("TFTCoach", False)
     if os.path.exists(MODEL):
         build("TFTCoach-Full", True)
     else:

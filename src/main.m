@@ -8,6 +8,7 @@
 #import "tft_coach_screen.h"
 #import "tft_screen_link.h"
 #import "tft_brand.h"
+#import "tft_comp_builder.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "tft_comp_views.h"
 #import "tft_lang.h"
@@ -95,6 +96,8 @@ static UIColor *AccentForIcon(NSString *icon) {
         @"curlybraces": [UIColor colorWithRed:0.65 green:0.45 blue:0.95 alpha:1],
         @"sparkle": [UIColor colorWithRed:0.58 green:0.40 blue:0.98 alpha:1],
         @"brain": [UIColor colorWithRed:0.90 green:0.40 blue:0.70 alpha:1],
+        @"square.and.arrow.down.fill": [UIColor colorWithRed:0.18 green:0.72 blue:0.62 alpha:1],
+        @"hammer.fill": [UIColor colorWithRed:0.98 green:0.48 blue:0.30 alpha:1],
     };
     return m[icon] ?: [UIColor colorWithRed:0.55 green:0.75 blue:1.0 alpha:1];
 }
@@ -509,7 +512,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 
     _downloadButton = [self smallButton:TFTL(@"Tải model (610 MB)", @"Download model (610 MB)") icon:@"arrow.down" action:@selector(downloadModel)];
     _downloadButton.hidden = YES;
-    _importButton = [self smallButton:TFTL(@"Chọn file model (.gguf)", @"Pick model file (.gguf)") icon:@"doc.badge.plus" action:@selector(importModel)];
+    _importButton = [self smallButton:TFTL(@"Chọn file model (.gguf)", @"Pick model file (.gguf)") icon:@"square.and.arrow.down.fill" action:@selector(importModel)];
     [_stack addArrangedSubview:[self rowOf:@[_downloadButton, _importButton]]];
 
     // Live HUD card (rank/LP, Model #N, econ save/roll alert, Qwen summary, round win %, lobby pace)
@@ -545,6 +548,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
                                icon:(_alertsEnabled ? @"bell.fill" : @"bell.slash.fill")
                              action:@selector(toggleAlerts)];
     [_stack addArrangedSubview:[self rowOf:@[_pipButton, _alertButton]]];
+    [_stack addArrangedSubview:[self rowOf:@[[self gridButton:TFTL(@"Tự build đội hình", @"Build your comp") icon:@"hammer.fill" action:@selector(openBuilder)]]]];
     [_stack addArrangedSubview:[self rowOf:@[
         [self gridButton:TFTL(@"Thắng", @"Won") icon:@"checkmark" action:@selector(recordRoundWon)],
         [self gridButton:TFTL(@"Thua", @"Lost") icon:@"xmark" action:@selector(recordRoundLost)],
@@ -1412,6 +1416,14 @@ static bool OnPiece(const char *utf8, void *user) {
 - (void)levelPicked:(NSNotification *)n {
     _hudLevel = [n.userInfo[@"level"] integerValue];
     [self refreshHUDFromState];
+}
+
+- (void)openBuilder {
+    TFTMetaComp *edit = [_selectedComp.source isEqualToString:@"custom"] ? _selectedComp : nil;
+    TFTCompBuilderViewController *b = [[TFTCompBuilderViewController alloc] initWithComp:edit];
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:b];
+    nav.modalPresentationStyle = UIModalPresentationFullScreen;
+    [[self topController] presentViewController:nav animated:YES completion:nil];
 }
 
 - (void)followComp:(NSNotification *)n {
