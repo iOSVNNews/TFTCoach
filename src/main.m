@@ -2386,6 +2386,7 @@ static NSInteger RoundValue(NSString *r) {
         if (needCPU) {
             if (!gEngineCPU && modelPath) gEngineCPU = tft_engine_load(modelPath.fileSystemRepresentation, 0, 1536, err, sizeof err);
             eng = gEngineCPU;
+            tft_engine_set_threads(eng, 2);   // chạy nền khi đang chơi: 2 luồng để game không giật
         }
         int n = eng ? tft_engine_generate(eng, sys.UTF8String, prompt.UTF8String, maxTokens, 0.3f, OnJobPiece, (void *)ctx, &tps, err, sizeof err) : -1;
         NSString *errMsg = U(err);

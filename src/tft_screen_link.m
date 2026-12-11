@@ -60,6 +60,10 @@ static const uint16_t kTFTLinkPort = 47823;
             [buf appendBytes:tmp length:(NSUInteger)n];
             if (memchr(tmp, '\n', (size_t)n)) break;
         }
+        // trả lời chế độ hiệu năng cho Live
+        NSInteger perf = [NSUserDefaults.standardUserDefaults objectForKey:@"livePerf"] ? [NSUserDefaults.standardUserDefaults integerForKey:@"livePerf"] : 1;
+        NSData *reply = [[NSString stringWithFormat:@"{\"perf\":%ld}\n", (long)perf] dataUsingEncoding:NSUTF8StringEncoding];
+        send(c, reply.bytes, reply.length, 0);
         close(c);
         NSDictionary *st = buf.length ? [NSJSONSerialization JSONObjectWithData:buf options:0 error:nil] : nil;
         if (![st isKindOfClass:NSDictionary.class]) continue;
@@ -104,9 +108,8 @@ NSString *TFTLivePhaseText(NSString *phase) {
         _picker = [[RPSystemBroadcastPickerView alloc] initWithFrame:CGRectMake(0, 0, 44, 44)];
         _picker.preferredExtension = [NSBundle.mainBundle.bundleIdentifier stringByAppendingString:@".ScreenReader"];
         _picker.showsMicrophoneButton = NO;
-        _picker.alpha = 0.011;   // giữ trong cây view để bấm thay, nhưng gần như ẩn
-        _picker.userInteractionEnabled = NO;
-        [self addSubview:_picker];
+        _picker.alpha = 0.02;    // phủ trong suốt lên nút đỏ: chạm 1 lần là chạm thẳng vào nút phát của iOS
+        _picker.userInteractionEnabled = YES;
 
         UIButtonConfiguration *c = [UIButtonConfiguration filledButtonConfiguration];
         c.baseBackgroundColor = [UIColor colorWithRed:0.85 green:0.22 blue:0.32 alpha:1];
@@ -120,7 +123,6 @@ NSString *TFTLivePhaseText(NSString *phase) {
             return m;
         };
         _button = [UIButton buttonWithConfiguration:c primaryAction:nil];
-        [_button addTarget:self action:@selector(tapped) forControlEvents:UIControlEventTouchUpInside];
         TFTAddPressAnimation(_button);
 
         _status = [UILabel new];
@@ -132,11 +134,22 @@ NSString *TFTLivePhaseText(NSString *phase) {
         _seen.textColor = [UIColor colorWithWhite:0.5 alpha:1];
         _seen.numberOfLines = 2;
 
-        UIStackView *col = [[UIStackView alloc] initWithArrangedSubviews:@[_button, _status, _seen]];
+        UISegmentedControl *perf = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Mượt", @"Smooth"), TFTL(@"Cân bằng", @"Balanced"), TFTL(@"Tối đa", @"Max")]];
+        NSUserDefaults *ud = NSUserDefaults.standardUserDefaults;
+        perf.selectedSegmentIndex = [ud objectForKey:@"livePerf"] ? [ud integerForKey:@"livePerf"] : 1;
+        [perf addTarget:self action:@selector(perfChanged:) forControlEvents:UIControlEventValueChanged];
+        UILabel *perfHint = [UILabel new];
+        perfHint.text = TFTL(@"Hiệu năng Live: Mượt = game ít giật nhất (đọc chậm hơn) · Tối đa = đọc nhanh nhất (nặng máy).",
+                             @"Live performance: Smooth = least game stutter (slower reads) · Max = fastest reads (heavier).");
+        perfHint.font = TFTRoundedFont(11, UIFontWeightRegular);
+        perfHint.textColor = [UIColor colorWithWhite:0.55 alpha:1];
+        perfHint.numberOfLines = 0;
+        UIStackView *col = [[UIStackView alloc] initWithArrangedSubviews:@[_button, perf, perfHint, _status, _seen]];
         col.axis = UILayoutConstraintAxisVertical;
         col.spacing = 6;
         col.translatesAutoresizingMaskIntoConstraints = NO;
         [self addSubview:col];
+        [self addSubview:_picker];   // trên cùng, đè đúng vị trí nút đỏ (xem layoutSubviews)
         [NSLayoutConstraint activateConstraints:@[
             [col.topAnchor constraintEqualToAnchor:self.topAnchor],
             [col.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
@@ -148,6 +161,20 @@ NSString *TFTLivePhaseText(NSString *phase) {
         [self update];
     }
     return self;
+}
+
+- (void)layoutSubviews {
+    [super layoutSubviews];
+    _picker.frame = [_button convertRect:_button.bounds toView:self];
+    for (UIView *v in _picker.subviews) {
+        v.frame = _picker.bounds;
+        if ([v isKindOfClass:UIButton.class]) [(UIButton *)v setImage:nil forState:UIControlStateNormal];
+    }
+}
+
+- (void)perfChanged:(UISegmentedControl *)seg {
+    [NSUserDefaults.standardUserDefaults setInteger:seg.selectedSegmentIndex forKey:@"livePerf"];
+    [[UISelectionFeedbackGenerator new] selectionChanged];
 }
 
 - (void)tapped {

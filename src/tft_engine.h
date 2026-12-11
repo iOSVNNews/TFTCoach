@@ -20,6 +20,9 @@ int tft_engine_generate(tft_engine *e, const char *system_prompt, const char *us
                         int max_tokens, float temperature,
                         tft_piece_cb cb, void *user, double *tok_per_sec, char *err, size_t err_len);
 
+// Đổi số luồng CPU (khi chạy nền dùng ít luồng cho game mượt).
+void tft_engine_set_threads(tft_engine *e, int n);
+
 void tft_engine_free(tft_engine *e);
 
 #ifdef __cplusplus

@@ -36,6 +36,7 @@ static const uint16_t kTFTLinkPort = 47823;
     BOOL _flip;                 // hình bị ngược 180° → lật lại
     int _miss;                  // số khung liên tiếp không đọc được gì trong trận
     NSArray *_listTexts, *_midTexts, *_traitTexts;
+    int _perf;                     // 0 = Mượt, 1 = Cân bằng (mặc định), 2 = Tối đa — app gửi về qua socket
     NSString *_invJPEG;            // ảnh hàng đồ bên trái (base64) để app so với icon trang bị
     CFAbsoluteTime _invAt;
     NSInteger _xpCur, _xpNeed;
@@ -46,6 +47,7 @@ static const uint16_t kTFTLinkPort = 47823;
 - (void)broadcastStartedWithSetupInfo:(NSDictionary<NSString *, NSObject *> *)setupInfo {
     _q = dispatch_queue_create("tft.ocr", DISPATCH_QUEUE_SERIAL);
     _gold = _level = _candGold = _candLevel = -1;
+    _perf = 1;
     [self send:@{@"live": @YES}];
 }
 
@@ -56,7 +58,8 @@ static const uint16_t kTFTLinkPort = 47823;
 - (void)processSampleBuffer:(CMSampleBufferRef)sampleBuffer withType:(RPSampleBufferType)sampleBufferType {
     if (sampleBufferType != RPSampleBufferTypeVideo) return;
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-    if (_busy || now - _last < 0.5) return;   // ~2 lần/giây (iOS vẫn giới hạn extension ~50MB RAM, nên ảnh được cắt nhỏ từng vùng)
+    double interval = _perf == 2 ? 0.5 : (_perf == 0 ? 1.1 : 0.75);   // Tối đa / Mượt / Cân bằng
+    if (_busy || now - _last < interval) return;
     CVPixelBufferRef px = CMSampleBufferGetImageBuffer(sampleBuffer);
     if (!px) return;
     _last = now;
@@ -140,7 +143,7 @@ static NSInteger NumberIn(NSString *s) {
 - (void)readFrame:(CVPixelBufferRef)px orientation:(CGImagePropertyOrientation)ori {
     static CIContext *ctx;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ ctx = [CIContext contextWithOptions:@{kCIContextCacheIntermediates: @NO}]; });
+    dispatch_once(&once, ^{ ctx = [CIContext contextWithOptions:@{kCIContextCacheIntermediates: @NO, kCIContextUseSoftwareRenderer: @YES, kCIContextPriorityRequestLow: @YES}]; });   // dùng CPU, nhường GPU cho game
     CIImage *raw = [CIImage imageWithCVPixelBuffer:px];
     CIImage *img = [raw imageByApplyingCGOrientation:ori];
     img = [img imageByApplyingTransform:CGAffineTransformMakeTranslation(-img.extent.origin.x, -img.extent.origin.y)];
@@ -170,21 +173,24 @@ static NSInteger NumberIn(NSString *s) {
     @autoreleasepool { levelObs = OCR(img, ctx, levelROI, 900); }
     @autoreleasepool { goldObs  = OCR(img, ctx, goldROI, 900); }
     // Vòng / cấp / vàng: mọi lần. Shop và giữa màn hình + danh sách: xen kẽ để mỗi lần đọc nhanh hơn.
+    // Shop: mỗi 2 lần. Giữa màn hình + danh sách + tộc/hệ: Tối đa mỗi 2 lần, Cân bằng mỗi 3, Mượt mỗi 4.
     BOOL even = (_frame % 2 == 0);
+    int slowEvery = _perf == 2 ? 2 : (_perf == 0 ? 4 : 3);
+    BOOL slowTurn = (_frame % slowEvery) == 1;
     shopObs = @[];
-    if (even) { @autoreleasepool { shopObs = OCR(img, ctx, shopROI, 1500); } }
+    if (even) { @autoreleasepool { shopObs = OCR(img, ctx, shopROI, _perf == 0 ? 1100 : 1500); } }
     CGRect midROI  = CGRectMake(0.06, 0.18, 0.88, 0.64);    // giữa: tên người chơi, thẻ lõi, Thắng/Thua
     CGRect listROI = CGRectMake(0.80, 0.22, 0.20, 0.72);    // danh sách người chơi + máu bên phải
     CGRect traitROI = CGRectMake(0.04, 0.30, 0.20, 0.62);   // bảng tộc/hệ bên trái (của sân đang xem)
     NSArray *listObs, *traitObs = @[];
     midObs = @[]; listObs = @[];
-    if (!even) {
-        @autoreleasepool { midObs   = OCR(img, ctx, midROI, 1400); }
+    if (slowTurn) {
+        @autoreleasepool { midObs   = OCR(img, ctx, midROI, _perf == 0 ? 1100 : 1400); }
         @autoreleasepool { listObs  = OCR(img, ctx, listROI, 700); }
         @autoreleasepool { traitObs = OCR(img, ctx, traitROI, 700); }
     }
     // Hàng đồ bên trái (2 cột ô đồ): gửi ảnh nhỏ ~1 giây/lần, app nhận diện bằng cách so icon.
-    if (CFAbsoluteTimeGetCurrent() - _invAt > 1.0) {
+    if (CFAbsoluteTimeGetCurrent() - _invAt > (_perf == 2 ? 1.0 : (_perf == 0 ? 3.0 : 2.0))) {
         _invAt = CFAbsoluteTimeGetCurrent();
         CGRect invROI = CGRectMake(0.050, 0.26, 0.105, 0.64);
         CGRect e = img.extent;
@@ -304,7 +310,7 @@ static NSInteger NumberIn(NSString *s) {
     BOOL inGame = round != nil || marker || (CFAbsoluteTimeGetCurrent() - _roundSeenAt < 20 && _roundSeenAt > 0);
     // Không đọc được gì ở các ô quen thuộc nhiều khung liền → có thể hình bị ngược, thử lật.
     if (!round && !marker && gold < 0) { if (++_miss >= 6) { _flip = !_flip; _miss = 0; } } else _miss = 0;
-    if (!even) { _listTexts = inGame ? lt : @[]; _midTexts = inGame ? mt : @[]; _traitTexts = inGame ? tt : @[]; }
+    if (slowTurn) { _listTexts = inGame ? lt : @[]; _midTexts = inGame ? mt : @[]; _traitTexts = inGame ? tt : @[]; }
     if (!inGame) { _listTexts = @[]; _midTexts = @[]; _traitTexts = @[]; }
     if (!inGame) { gold = -1; level = -1; [bottomTexts removeAllObjects]; _lastShop = @[]; }
     // Chỉ chấp nhận khi đọc giống nhau 2 lần liên tiếp để tránh nhiễu.
@@ -422,6 +428,16 @@ static NSInteger NumberIn(NSString *s) {
                 if (n > 0) { off += (size_t)n; continue; }
                 struct pollfd q = {s, POLLOUT, 0};
                 if (poll(&q, 1, 100) <= 0) break;
+            }
+            // App trả lời chế độ hiệu năng: {"perf":0|1|2}
+            struct pollfd rq = {s, POLLIN, 0};
+            if (poll(&rq, 1, 60) == 1) {
+                char rb[128] = {0};
+                ssize_t n = recv(s, rb, sizeof rb - 1, 0);
+                if (n > 0) {
+                    NSDictionary *r = [NSJSONSerialization JSONObjectWithData:[NSData dataWithBytes:rb length:(NSUInteger)n] options:0 error:nil];
+                    if ([r isKindOfClass:NSDictionary.class] && r[@"perf"]) _perf = MAX(0, MIN(2, [r[@"perf"] intValue]));
+                }
             }
         }
     }

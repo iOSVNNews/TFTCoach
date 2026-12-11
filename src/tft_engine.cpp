@@ -80,6 +80,10 @@ extern "C" tft_engine *tft_engine_load(const char *path, int n_gpu_layers, int n
     return e;
 }
 
+extern "C" void tft_engine_set_threads(tft_engine *e, int n) {
+    if (e && e->ctx && n > 0) llama_set_n_threads(e->ctx, n, n);
+}
+
 extern "C" int tft_engine_generate(tft_engine *e, const char *system_prompt, const char *user_prompt,
                                    int max_tokens, float temperature,
                                    tft_piece_cb cb, void *user, double *tok_per_sec, char *err, size_t err_len) {
