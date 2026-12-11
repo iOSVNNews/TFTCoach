@@ -514,7 +514,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     }
     (void)pip;
     if (!m.round.length) {
-        x += DrawChip(TFTL(@"Chưa vào trận", @"Not in a game"), x, y, chipH, chipF, [UIColor colorWithWhite:0.8 alpha:1], chipBg) + gap;
+        x += DrawChip(m.phaseText.length ? m.phaseText : TFTL(@"Chưa vào trận", @"Not in a game"), x, y, chipH, chipF, [UIColor colorWithWhite:0.85 alpha:1], chipBg) + gap;
     } else {
         NSString *roundT = [NSString stringWithFormat:@"%@ %@", TFTL(@"Vòng", @"Stage"), m.round];
         x += DrawChip(roundT, x, y, chipH, chipF, UIColor.whiteColor, chipBg) + gap;
@@ -1172,6 +1172,7 @@ static NSArray<NSString *> *AllRounds(void) {
     NSArray<TFTMetaUnit *> *_units;
     NSMutableDictionary<NSString *, NSNumber *> *_board, *_bench, *_shop;   // tên → sao (shop: 1)
     CGFloat _laidW;
+    BOOL _hasLive;   // đã có số liệu từ Live trong lần mở app này
 }
 
 - (instancetype)initWithFrame:(CGRect)frame {
@@ -1201,12 +1202,11 @@ static NSArray<NSString *> *AllRounds(void) {
             [col.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:12],
             [col.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-12],
         ]];
-        UIStackView *r1 = [self rowWith:@[[self stepper:TFTL(@"Vòng", @"Round") label:&_roundL minus:@selector(roundDown) plus:@selector(roundUp) minus10:nil plus10:nil],
-                                          [self stepper:TFTL(@"Cấp", @"Level") label:&_levelL minus:@selector(levelDown) plus:@selector(levelUp) minus10:nil plus10:nil]]];
-        UIStackView *r2 = [self rowWith:@[[self stepper:TFTL(@"Vàng", @"Gold") label:&_goldL minus:@selector(goldDown) plus:@selector(goldUp) minus10:@selector(goldDown10) plus10:@selector(goldUp10)],
-                                          [self stepper:TFTL(@"Máu", @"HP") label:&_hpL minus:@selector(hpDown) plus:@selector(hpUp) minus10:nil plus10:nil]]];
+        // Không nhập tay: vòng, cấp, vàng chỉ hiển thị số Live đọc từ màn hình game.
+        UIStackView *r1 = [self rowWith:@[[self readout:TFTL(@"Vòng", @"Round") label:&_roundL],
+                                          [self readout:TFTL(@"Cấp", @"Level") label:&_levelL],
+                                          [self readout:TFTL(@"Vàng", @"Gold") label:&_goldL]]];
         [col addArrangedSubview:r1];
-        [col addArrangedSubview:r2];
 
         _listSeg = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Trên sàn", @"Board"), TFTL(@"Hàng chờ", @"Bench"), @"Shop"]];
         _listSeg.selectedSegmentIndex = 0;
@@ -1249,6 +1249,27 @@ static NSArray<NSString *> *AllRounds(void) {
     TFTAddPressAnimation(b);
     [b.widthAnchor constraintGreaterThanOrEqualToConstant:34].active = YES;
     return b;
+}
+
+- (UIView *)readout:(NSString *)title label:(UILabel *__strong *)outLabel {
+    UILabel *t = [UILabel new];
+    t.text = title;
+    t.font = TFTRoundedFont(12, UIFontWeightSemibold);
+    t.textColor = [UIColor colorWithWhite:0.6 alpha:1];
+    t.textAlignment = NSTextAlignmentCenter;
+    UILabel *v = [UILabel new];
+    v.font = TFTRoundedFont(22, UIFontWeightBold);
+    v.textColor = UIColor.whiteColor;
+    v.textAlignment = NSTextAlignmentCenter;
+    *outLabel = v;
+    UIStackView *c = [[UIStackView alloc] initWithArrangedSubviews:@[t, v]];
+    c.axis = UILayoutConstraintAxisVertical;
+    c.spacing = 2;
+    c.layoutMargins = UIEdgeInsetsMake(8, 6, 8, 6);
+    c.layoutMarginsRelativeArrangement = YES;
+    c.backgroundColor = [UIColor colorWithWhite:1 alpha:0.05];
+    c.layer.cornerRadius = 10;
+    return c;
 }
 
 - (UIView *)stepper:(NSString *)title label:(UILabel *__strong *)outLabel minus:(SEL)minus plus:(SEL)plus minus10:(SEL)m10 plus10:(SEL)p10 {
@@ -1297,9 +1318,9 @@ static NSArray<NSString *> *AllRounds(void) {
 - (void)hpDown { _hp = MAX(0, _hp - 5); [self changed]; }
 
 - (void)refreshLabels {
-    _roundL.text = [self round];
-    _levelL.text = [NSString stringWithFormat:@"%ld", (long)_level];
-    _goldL.text = [NSString stringWithFormat:@"%ld", (long)_gold];
+    _roundL.text = _hasLive ? [self round] : @"—";
+    _levelL.text = _hasLive ? [NSString stringWithFormat:@"%ld", (long)_level] : @"—";
+    _goldL.text = _hasLive ? [NSString stringWithFormat:@"%ld", (long)_gold] : @"—";
     _hpL.text = [NSString stringWithFormat:@"%ld", (long)_hp];
 }
 
@@ -1310,6 +1331,7 @@ static NSArray<NSString *> *AllRounds(void) {
         if (i != NSNotFound && (NSInteger)i != _stageIndex) { _stageIndex = i; ch = YES; }
     }
     if (gold >= 0 && gold <= 300 && gold != _gold) { _gold = gold; ch = YES; }
+    if (!_hasLive && (round.length || gold >= 0)) { _hasLive = YES; ch = YES; }
     if (level >= 1 && level <= 10 && level != _level) { _level = level; ch = YES; }
     if (ch) { [self refreshLabels]; [self save]; if (self.onChange) self.onChange(); }
     return ch;

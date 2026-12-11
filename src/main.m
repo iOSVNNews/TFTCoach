@@ -1337,8 +1337,12 @@ static bool OnPiece(const char *utf8, void *user) {
     NSString *r = [st[@"round"] isKindOfClass:NSString.class] ? st[@"round"] : nil;
     NSInteger g = st[@"gold"] ? [st[@"gold"] integerValue] : -1;
     NSInteger l = st[@"level"] ? [st[@"level"] integerValue] : -1;
-    // Trận mới: vòng quay về 1-x sau khi đã chơi tới vòng 2 trở lên.
-    if (r && [r hasPrefix:@"1-"] && _lastLiveRound && ![_lastLiveRound hasPrefix:@"1-"]) {
+    // Trận mới: đang tải vào trận / vừa tìm thấy trận, hoặc vòng quay về 1-x.
+    NSString *phase = st[@"phase"];
+    BOOL starting = [phase isEqualToString:@"loading"] || [phase isEqualToString:@"found"];
+    if ((starting && (_gameWins + _gameLosses > 0 || _lastLiveRound)) ||
+        (r && [r hasPrefix:@"1-"] && _lastLiveRound && ![_lastLiveRound hasPrefix:@"1-"])) {
+        _lastLiveRound = nil;
         _gameWins = _gameLosses = 0;
         _streak = 0;
         _liveShop = nil;
@@ -1384,7 +1388,7 @@ static bool OnPiece(const char *utf8, void *user) {
 // Đang trong trận = Live đang chạy và vừa đọc được vòng đấu.
 - (BOOL)inMatch {
     TFTScreenLink *L = [TFTScreenLink shared];
-    return L.live && CFAbsoluteTimeGetCurrent() - L.lastTime < 20 && [L.lastState[@"round"] isKindOfClass:NSString.class];
+    return [TFTLivePhase() isEqualToString:@"match"] && [L.lastState[@"round"] isKindOfClass:NSString.class];
 }
 
 - (void)savePlacement:(NSInteger)place {
@@ -1604,10 +1608,29 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
     m.live = [TFTScreenLink shared].live;
     m.footer = [self statsLine];
     if (![self inMatch]) {
+        NSString *ph = TFTLivePhase();
         m.round = nil; m.gold = -1; m.level = 0; m.previewLevel = 0;
-        m.alert = TFTL(@"Chưa có thông tin trận", @"No game info yet");
+        m.phaseText = ph ? TFTLivePhaseText(ph) : nil;
         m.alertColor = [UIColor colorWithWhite:0.75 alpha:1];
-        m.metaLine = TFTL(@"Bật Live rồi vào trận — HUD tự bắt vòng, vàng và bắt đầu hướng dẫn", @"Start Live and join a game — the HUD picks up stage and gold and starts guiding");
+        if ([ph isEqualToString:@"lobby"]) {
+            m.alert = TFTL(@"Đang ở sảnh chờ", @"In the lobby");
+            m.metaLine = _selectedComp ? [NSString stringWithFormat:TFTL(@"Đội đang theo: %@ — tìm trận để bắt đầu", @"Following: %@ — queue up to start"), _selectedComp.name]
+                                       : TFTL(@"Chọn đội meta trong app trước khi tìm trận", @"Pick a meta comp in the app before queuing");
+        } else if ([ph isEqualToString:@"queue"]) {
+            m.alert = TFTL(@"Đang tìm trận…", @"Finding a match…");
+            m.metaLine = TFTL(@"Khi vào trận HUD sẽ tự bắt vòng, vàng, shop", @"Once in game the HUD picks up stage, gold and shop");
+        } else if ([ph isEqualToString:@"found"]) {
+            m.alert = TFTL(@"Đã tìm thấy trận — bấm Chấp nhận", @"Match found — tap Accept");
+            m.alertColor = [UIColor colorWithRed:0.38 green:0.88 blue:0.56 alpha:1];
+            m.metaLine = @"";
+        } else if ([ph isEqualToString:@"loading"]) {
+            m.alert = TFTL(@"Đang vào trận…", @"Loading into the game…");
+            m.alertColor = [UIColor colorWithRed:0.55 green:0.85 blue:1.0 alpha:1];
+            m.metaLine = _selectedComp ? [NSString stringWithFormat:TFTL(@"Mở đầu: đi chợ lấy %@", @"Opener: grab %@ on carousel"), TFTCarouselItemsLine(_selectedComp, 2)] : @"";
+        } else {
+            m.alert = TFTL(@"Chưa có thông tin trận", @"No game info yet");
+            m.metaLine = TFTL(@"Bật Live rồi vào trận — HUD tự bắt vòng, vàng và bắt đầu hướng dẫn", @"Start Live and join a game — the HUD picks up stage and gold and starts guiding");
+        }
         m.decision = @"";
         return m;
     }

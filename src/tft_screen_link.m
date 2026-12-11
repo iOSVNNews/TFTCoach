@@ -74,6 +74,23 @@ static const uint16_t kTFTLinkPort = 47823;
 @end
 
 
+NSString *TFTLivePhase(void) {
+    TFTScreenLink *L = [TFTScreenLink shared];
+    if (!L.live || CFAbsoluteTimeGetCurrent() - L.lastTime > 20) return nil;
+    NSString *p = L.lastState[@"phase"];
+    if ([p isKindOfClass:NSString.class] && p.length) return p;
+    return [L.lastState[@"round"] isKindOfClass:NSString.class] ? @"match" : nil;
+}
+
+NSString *TFTLivePhaseText(NSString *phase) {
+    if ([phase isEqualToString:@"lobby"]) return TFTL(@"Sảnh chờ", @"Lobby");
+    if ([phase isEqualToString:@"queue"]) return TFTL(@"Đang tìm trận", @"In queue");
+    if ([phase isEqualToString:@"found"]) return TFTL(@"Đã tìm thấy trận", @"Match found");
+    if ([phase isEqualToString:@"loading"]) return TFTL(@"Đang vào trận", @"Loading into game");
+    if ([phase isEqualToString:@"match"]) return TFTL(@"Trong trận", @"In game");
+    return TFTL(@"Chưa vào trận", @"Not in a game");
+}
+
 @implementation TFTLiveReaderView {
     RPSystemBroadcastPickerView *_picker;
     UIButton *_button;
@@ -152,7 +169,9 @@ static const uint16_t kTFTLinkPort = 47823;
         [parts addObject:[NSString stringWithFormat:@"%@ %@", TFTL(@"Vòng", @"Round"), st[@"round"] ?: @"?"]];
         [parts addObject:[NSString stringWithFormat:@"%@ %@", TFTL(@"Vàng", @"Gold"), st[@"gold"] ?: @"?"]];
         [parts addObject:[NSString stringWithFormat:@"%@ %@", TFTL(@"Cấp", @"Level"), st[@"level"] ?: @"?"]];
-        _status.text = [NSString stringWithFormat:@"%@: %@", TFTL(@"Đọc được", @"Reading"), [parts componentsJoinedByString:@" · "]];
+        NSString *ph = TFTLivePhase();
+        if (ph && ![ph isEqualToString:@"match"]) _status.text = [NSString stringWithFormat:@"%@: %@", TFTL(@"Trạng thái", @"State"), TFTLivePhaseText(ph)];
+        else _status.text = [NSString stringWithFormat:@"%@: %@", TFTL(@"Đọc được", @"Reading"), [parts componentsJoinedByString:@" · "]];
         NSArray *seen = st[@"seen"];
         _seen.text = [seen isKindOfClass:NSArray.class] && seen.count ? [NSString stringWithFormat:@"OCR: %@", [seen componentsJoinedByString:@" | "]] : nil;
     } else {

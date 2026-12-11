@@ -30,6 +30,7 @@ extern NSString *_Nullable TFTGlobalInputText;  // toàn bộ khung nhập (shop
 @property (nonatomic) NSInteger level;                   // cấp thật
 @property (nonatomic) NSInteger previewLevel;            // 0 = không xem cấp khác
 @property (nonatomic) BOOL live;
+@property (nonatomic, copy, nullable) NSString *phaseText;   // "Sảnh chờ", "Đang tìm trận"…
 @end
 
 // Thẻ HUD vẽ tay (giống hệt khung PiP). Dùng làm nguồn cho Picture-in-Picture.

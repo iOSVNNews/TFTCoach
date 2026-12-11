@@ -29,6 +29,9 @@ static const uint16_t kTFTLinkPort = 47823;
     int _goldHits, _levelHits, _roundHits;
     NSUInteger _frame;
     NSString *_resultRound, *_result;       // thắng/thua của vòng gần nhất
+    CFAbsoluteTime _roundSeenAt;            // lần cuối thấy chữ vòng đấu
+    NSString *_phase, *_candPhase;          // lobby / queue / found / loading / match
+    int _phaseHits;
     NSInteger _placement;                   // hạng cuối trận (0 = chưa có)
 }
 
@@ -193,7 +196,32 @@ static CGImageRef CropScaled(CIImage *img, CIContext *ctx, CGRect norm, CGFloat 
         }
     }
     if (_round && [_round hasPrefix:@"1-"]) _placement = 0;   // trận mới
+
+    // Trạng thái: sảnh chờ / đang tìm trận / đã tìm thấy / đang tải vào trận / trong trận.
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (round) _roundSeenAt = now;
+    NSMutableString *all = [NSMutableString string];
+    for (NSString *x in seen) { [all appendString:@" "]; [all appendString:Fold(x)]; }
+    NSString *ph = nil;
+    BOOL (^has)(NSArray *) = ^BOOL(NSArray *keys) { for (NSString *k in keys) if ([all containsString:k]) return YES; return NO; };
+    NSRegularExpression *pctRe = [NSRegularExpression regularExpressionWithPattern:@"\\b\\d{1,3}\\s?%" options:0 error:nil];
+    if (now - _roundSeenAt < 20) ph = @"match";   // màn đi chợ / chọn lõi có thể che chữ vòng một lúc
+    else if (has(@[@"chap nhan", @"accept", @"tu choi", @"decline", @"da tim thay", @"match found"])) ph = @"found";
+    else if (has(@[@"dang tim", @"finding match", @"in queue", @"huy tim", @"thoi gian cho", @"estimated"])) ph = @"queue";
+    else if (has(@[@"dang tai", @"loading", @"ket noi", @"connecting"]) || [pctRe numberOfMatchesInString:all options:0 range:NSMakeRange(0, all.length)] >= 2) ph = @"loading";
+    else if (has(@[@"tim tran", @"find match", @"xep hang", @"ranked", @"sanh cho", @"lobby", @"moi ban", @"invite", @"che do", @"game mode"])) ph = @"lobby";
+    if (ph) {
+        if ([ph isEqualToString:_candPhase]) { if (++_phaseHits >= 2 && ![ph isEqualToString:_phase]) { _phase = ph; changed = YES; } }
+        else { _candPhase = ph; _phaseHits = 1; }
+        if ([ph isEqualToString:@"match"] && ![_phase isEqualToString:@"match"]) { _phase = ph; changed = YES; }
+    }
+    if (_phase && ![_phase isEqualToString:@"match"]) {
+        // Ngoài trận: bỏ số cũ để app không hiểu nhầm là đang chơi.
+        _round = nil; _candRound = nil; _roundHits = 0;
+        if ([_phase isEqualToString:@"loading"] || [_phase isEqualToString:@"found"]) { _gold = _level = -1; _placement = 0; _result = nil; _resultRound = nil; }
+    }
     NSMutableDictionary *msg = [NSMutableDictionary dictionaryWithDictionary:@{@"live": @YES, @"seen": [seen subarrayWithRange:NSMakeRange(0, MIN(seen.count, 14))]}];
+    if (_phase) msg[@"phase"] = _phase;
     if (_round) msg[@"round"] = _round;
     if (_gold >= 0) msg[@"gold"] = @(_gold);
     if (_level > 0) msg[@"level"] = @(_level);

@@ -15,6 +15,10 @@ extern NSString *const TFTScreenStateNotification;
 @end
 
 // Nút "Bắt đầu Live" (mở bảng phát màn hình của iOS, chọn sẵn TFT Coach Live) + dòng trạng thái.
+// Trạng thái hiện tại theo Live: nil nếu không Live. "lobby" | "queue" | "found" | "loading" | "match"
+NSString *_Nullable TFTLivePhase(void);
+NSString *TFTLivePhaseText(NSString *_Nullable phase);
+
 @interface TFTLiveReaderView : UIView
 @end
 
