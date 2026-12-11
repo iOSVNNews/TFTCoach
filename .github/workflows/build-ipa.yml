@@ -77,6 +77,7 @@ jobs:
           xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_brand.m        -o out/tft_brand.o
           xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_comp_builder.m -o out/tft_comp_builder.o
           xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_item_vision.m  -o out/tft_item_vision.o
+          xcrun --sdk iphoneos clang   $T $I -fobjc-arc -fmodules -O2 -c src/tft_cloud_ai.m     -o out/tft_cloud_ai.o
           xcrun --sdk iphoneos clang++ $T $I -std=c++17 -O2 -c src/tft_engine.cpp       -o out/tft_engine.o
           xcrun --sdk iphoneos clang++ $T $I -std=c++17 -O2 -c src/tft_predictor.cpp    -o out/tft_predictor.o
           xcrun --sdk iphoneos clang++ $T $I -std=c++17 -O2 -c src/tft_hook_bridge.cpp  -o out/tft_hook_bridge.o
@@ -85,12 +86,12 @@ jobs:
           LLAMA_LIBS="llama-ios/src/libllama.a llama-ios/ggml/src/libggml.a llama-ios/ggml/src/ggml-metal/libggml-metal.a llama-ios/ggml/src/libggml-cpu.a llama-ios/ggml/src/libggml-base.a"
 
           xcrun --sdk iphoneos clang++ $T -Wl,-dead_strip \
-            out/main.o out/tft_hud_overlay.o out/tft_pip_overlay.o out/tft_meta_store.o out/tft_comp_views.o out/tft_coach_screen.o out/tft_lang.o out/tft_screen_link.o out/tft_brand.o out/tft_comp_builder.o out/tft_item_vision.o \
+            out/main.o out/tft_hud_overlay.o out/tft_pip_overlay.o out/tft_meta_store.o out/tft_comp_views.o out/tft_coach_screen.o out/tft_lang.o out/tft_screen_link.o out/tft_brand.o out/tft_comp_builder.o out/tft_item_vision.o out/tft_cloud_ai.o \
             out/tft_engine.o out/tft_predictor.o out/tft_hook_bridge.o out/tft_comp_advisor.o \
             $LLAMA_LIBS \
             -framework UIKit -framework Foundation -framework Metal -framework MetalKit -framework Accelerate \
             -framework CoreGraphics -framework QuartzCore -framework AVFoundation -framework AVKit \
-            -framework CoreMedia -framework CoreVideo -framework UserNotifications -framework ReplayKit -framework UniformTypeIdentifiers \
+            -framework CoreMedia -framework CoreVideo -framework UserNotifications -framework ReplayKit -framework UniformTypeIdentifiers -framework Security \
             -o out/TFTCoach
           codesign --force --sign - out/TFTCoach
 

@@ -8,6 +8,7 @@
 #import "tft_coach_screen.h"
 #import "tft_screen_link.h"
 #import "tft_brand.h"
+#import "tft_cloud_ai.h"
 #import "tft_comp_builder.h"
 #import "tft_item_vision.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
@@ -342,6 +343,11 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     NSUInteger _urlIndex;       // nguồn tải model đang thử
     NSString *_lastDownloadError;
     UIButton *_importButton;
+    UIButton *_sourceButton;
+    BOOL _cloudBusy;
+    NSString *_oppCountRound;
+    NSMutableDictionary<NSString *, NSNumber *> *_oppCounts;
+    UIButton *_ownNameButton;
     BOOL _autoAI;
     BOOL _autoAIRunning;
     UIButton *_autoAIButton;
@@ -428,7 +434,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     UIButton *b = [UIButton buttonWithConfiguration:c primaryAction:nil];
     objc_setAssociatedObject(b, kAccentKey, accent, OBJC_ASSOCIATION_RETAIN_NONATOMIC);
     TFTAddPressAnimation(b);
-    [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
+    if (sel) [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
     [_scalable addObject:b];
     return b;
 }
@@ -447,7 +453,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     TFTAddPressAnimation(b);
     b.titleLabel.adjustsFontSizeToFitWidth = YES;
     b.titleLabel.minimumScaleFactor = 0.6;
-    [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
+    if (sel) [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
     [_scalable addObject:b];
     [_gridButtons addObject:b];
     return b;
@@ -534,6 +540,10 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     _downloadButton.hidden = YES;
     _importButton = [self smallButton:TFTL(@"Chọn file model (.gguf)", @"Pick model file (.gguf)") icon:@"square.and.arrow.down.fill" action:@selector(importModel)];
     [_stack addArrangedSubview:[self rowOf:@[_downloadButton, _importButton]]];
+    _sourceButton = [self smallButton:TFTL(@"Nguồn AI", @"AI source") icon:@"cpu.fill" action:@selector(openAISource)];
+    [_stack addArrangedSubview:_sourceButton];
+    [self updateSourceButton];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(aiSourceChanged) name:TFTAISourceChangedNotification object:nil];
 
     // Live HUD card (rank/LP, Model #N, econ save/roll alert, Qwen summary, round win %, lobby pace)
     _hudPreview = [TFTLiveHUDView new];
@@ -557,6 +567,14 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     // Ván của bạn: nhập nhanh vòng, cấp, vàng, máu, tướng (iOS không cho app đọc dữ liệu từ game khác)
     [_stack addArrangedSubview:[self sectionLabel:TFTL(@"Ván của bạn", @"Your game")]];
     [_stack addArrangedSubview:[TFTLiveReaderView new]];
+    _ownNameButton = [self smallButton:@"" icon:@"person.crop.circle.fill" action:nil];
+    _ownNameButton.showsMenuAsPrimaryAction = YES;
+    __weak typeof(self) weakName = self;
+    _ownNameButton.menu = [UIMenu menuWithChildren:@[[UIDeferredMenuElement elementWithUncachedProvider:^(void (^completion)(NSArray<UIMenuElement *> *)) {
+        completion([weakName ownNameMenuItems]);
+    }]]];
+    [_stack addArrangedSubview:_ownNameButton];
+    [self updateOwnNameButton];
     _statePanel = [TFTGameStatePanel new];
     __weak typeof(self) weakPanel = self;
     _statePanel.onChange = ^{ [weakPanel quickStateChanged]; };
@@ -991,6 +1009,12 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 }
 
 - (void)startLoadingModel {
+    if ([TFTCloudAI active] && !gEngine) {   // dùng AI đám mây: không nạp model 610 MB cho nhẹ máy
+        _statusLabel.text = [NSString stringWithFormat:TFTL(@"Đang dùng AI đám mây: %@", @"Using cloud AI: %@"), [TFTCloudAI summary]];
+        _downloadButton.hidden = YES;
+        [self updateAskButton];
+        return;
+    }
     if (gEngine) {
         _engine = gEngine;
         _usingGPU = gUsingGPU;
@@ -1136,6 +1160,64 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         return;
     }
     [self startLoadingModel];
+}
+
+#pragma mark Own name
+
+- (void)updateOwnNameButton {
+    UIButtonConfiguration *c = _ownNameButton.configuration;
+    c.title = _ownName.length ? [NSString stringWithFormat:TFTL(@"Tên bạn trong game: %@", @"Your in-game name: %@"), _ownName]
+                              : TFTL(@"Tên bạn trong game: chạm để chọn", @"Your in-game name: tap to pick");
+    _ownNameButton.configuration = c;
+    [self applyFontToButton:_ownNameButton bold:NO];
+}
+
+- (NSArray<UIMenuElement *> *)ownNameMenuItems {
+    NSMutableArray *items = [NSMutableArray array];
+    __weak typeof(self) weakSelf = self;
+    for (NSDictionary *p in _players) {
+        NSString *n = p[@"name"];
+        UIAction *a = [UIAction actionWithTitle:n image:nil identifier:nil handler:^(UIAction *x) {
+            typeof(self) me = weakSelf;
+            if (!me) return;
+            me->_ownName = n;
+            [NSUserDefaults.standardUserDefaults setObject:n forKey:@"ownName"];
+            [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"ownNameManual"];
+            [me updateOwnNameButton];
+            [me refreshHUDFromState];
+        }];
+        if (_ownName && [self name:n matches:_ownName]) a.state = UIMenuElementStateOn;
+        [items addObject:a];
+    }
+    if (!items.count) [items addObject:[UIAction actionWithTitle:TFTL(@"Bật Live và vào trận để thấy danh sách người chơi", @"Start Live and join a game to see players") image:nil identifier:nil handler:^(UIAction *x) {}]];
+    [items addObject:[UIAction actionWithTitle:TFTL(@"Tự nhận diện", @"Detect automatically") image:[UIImage systemImageNamed:@"wand.and.stars"] identifier:nil handler:^(UIAction *x) {
+        [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"ownNameManual"];
+    }]];
+    return items;
+}
+
+#pragma mark AI source
+
+- (BOOL)aiReady { return [TFTCloudAI active] || _engine != NULL; }
+
+- (void)updateSourceButton {
+    UIButtonConfiguration *c = _sourceButton.configuration;
+    c.title = [NSString stringWithFormat:TFTL(@"Nguồn AI: %@", @"AI source: %@"), [TFTCloudAI summary]];
+    _sourceButton.configuration = c;
+    [self applyFontToButton:_sourceButton bold:NO];
+}
+
+- (void)openAISource {
+    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:[TFTAISourceViewController new]];
+    [self presentViewController:nav animated:YES completion:nil];
+}
+
+- (void)aiSourceChanged {
+    [self updateSourceButton];
+    _lastAIKey = nil;
+    if ([TFTCloudAI active]) _statusLabel.text = [NSString stringWithFormat:TFTL(@"Đang dùng AI đám mây: %@", @"Using cloud AI: %@"), [TFTCloudAI summary]];
+    else if (!_engine && !_busy) [self startLoadingModel];
+    [self scheduleAutoAI];
 }
 
 #pragma mark Generation
@@ -1685,19 +1767,30 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
     for (NSString *n in onBoard) _nameSeen[n] = @([_nameSeen[n] integerValue] + 1);
     NSString *top = nil; NSInteger topN = 0;
     for (NSString *n in _nameSeen) if (_nameSeen[n].integerValue > topN) { topN = _nameSeen[n].integerValue; top = n; }
-    if (top && topN >= 6 && ![top isEqualToString:_ownName]) {
+    if (top && topN >= 4 && ![top isEqualToString:_ownName] && ![NSUserDefaults.standardUserDefaults boolForKey:@"ownNameManual"]) {
         _ownName = top;
         [NSUserDefaults.standardUserDefaults setObject:top forKey:@"ownName"];
+        [self updateOwnNameButton];
     }
-    // Đối thủ vòng này: tên khác tên bạn đang ở giữa màn hình (vòng giao tranh với người).
-    if (_ownName && round && ![round isEqualToString:_oppRound] && ![round hasPrefix:@"1-"] && ![round hasSuffix:@"-4"]) {
+    // Đối thủ vòng này: chỉ ghi khi tên bạn VÀ tên người kia cùng hiện giữa màn hình (đang giao tranh),
+    // không ghi lúc bạn đi xem sân người khác. Cần thấy ≥ 3 khung hình trong cùng vòng mới chốt.
+    NSArray *rparts = [round componentsSeparatedByString:@"-"];
+    BOOL pvpRound = rparts.count == 2 && [rparts[0] integerValue] >= 2 && [rparts[1] integerValue] != 4 && [rparts[1] integerValue] != 7;
+    BOOL ownHere = NO;
+    for (NSString *n in onBoard) if (_ownName && [self name:n matches:_ownName]) ownHere = YES;
+    if (_ownName && pvpRound && ownHere && ![round isEqualToString:_oppRound]) {
+        if (![round isEqualToString:_oppCountRound]) { _oppCountRound = round; _oppCounts = [NSMutableDictionary dictionary]; }
         for (NSString *n in onBoard) {
             if ([self name:n matches:_ownName]) continue;
-            [_oppHistory addObject:n];
-            while (_oppHistory.count > 12) [_oppHistory removeObjectAtIndex:0];
-            _oppRound = round;
-            [NSUserDefaults.standardUserDefaults setObject:_oppHistory forKey:@"oppHistory"];
-            break;
+            NSInteger c = [_oppCounts[n] integerValue] + 1;
+            _oppCounts[n] = @(c);
+            if (c >= 3) {
+                [_oppHistory addObject:n];
+                while (_oppHistory.count > 12) [_oppHistory removeObjectAtIndex:0];
+                _oppRound = round;
+                [NSUserDefaults.standardUserDefaults setObject:_oppHistory forKey:@"oppHistory"];
+                break;
+            }
         }
     }
     // Máu của bạn → bảng Ván của bạn.
@@ -1715,40 +1808,57 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
     return -1;
 }
 
-// Đoán đối thủ vòng sau: xét tất cả đối thủ còn sống. Người vừa gặp tỉ lệ thấp (game ít xếp gặp lại ngay),
-// người lâu chưa gặp / chưa gặp lần nào tỉ lệ cao. Tổng = 100%.
-- (NSString *)nextOpponentLine {
-    if (_players.count < 3 || !_ownName) return nil;
+// Xác suất gặp từng đối thủ vòng sau (tổng = 100%). Theo luật ghép cặp: không gặp lại
+// những người vừa gặp gần đây (khoảng nửa số đối thủ còn sống); số còn lại chia đều,
+// người lâu chưa gặp nhỉnh hơn một chút. Trả về [{name, rank, p}], p giảm dần. Chưa có lịch sử: nil.
+- (NSArray<NSDictionary *> *)opponentOdds {
+    if (_players.count < 3 || !_ownName || !_oppHistory.count) return nil;
     NSMutableArray *opps = [NSMutableArray array];
     for (NSUInteger i = 0; i < _players.count; i++) {
         NSString *n = _players[i][@"name"];
         if ([self name:n matches:_ownName] || [_players[i][@"hp"] integerValue] == 0) continue;
-        [opps addObject:@[n, @(i + 1)]];
+        [opps addObject:@{@"name": n, @"rank": @(i + 1)}];
     }
     if (!opps.count) return nil;
-    NSInteger window = MAX(1, ((NSInteger)opps.count) / 2);   // số vòng "nguội" sau khi gặp
+    NSInteger window = (NSInteger)opps.count / 2;   // 7 đối thủ → 3 người vừa gặp bị loại
+    // Những người vừa gặp gần nhất (khác nhau), mới nhất trước.
+    NSMutableArray *recent = [NSMutableArray array];
+    for (NSInteger k = (NSInteger)_oppHistory.count - 1; k >= 0 && (NSInteger)recent.count < window; k--) {
+        NSString *h = _oppHistory[k];
+        BOOL dup = NO;
+        for (NSString *r in recent) if ([self name:r matches:h]) { dup = YES; break; }
+        if (!dup) [recent addObject:h];
+    }
     NSMutableArray *rows = [NSMutableArray array];
     double total = 0;
-    for (NSArray *o in opps) {
-        NSInteger since = -1;   // số trận kể từ lần gặp gần nhất (0 = vừa gặp)
-        for (NSInteger k = (NSInteger)_oppHistory.count - 1; k >= 0; k--) {
-            if ([self name:_oppHistory[k] matches:o[0]]) { since = (NSInteger)_oppHistory.count - 1 - k; break; }
-        }
-        double w = since < 0 ? 1.0 : MAX(0.05, MIN(1.0, (double)since / window));
+    for (NSDictionary *o in opps) {
+        BOOL blocked = NO;
+        for (NSString *r in recent) if ([self name:r matches:o[@"name"]]) { blocked = YES; break; }
+        if (blocked) continue;
+        NSInteger since = -1;
+        for (NSInteger k = (NSInteger)_oppHistory.count - 1; k >= 0; k--)
+            if ([self name:_oppHistory[k] matches:o[@"name"]]) { since = (NSInteger)_oppHistory.count - 1 - k; break; }
+        double w = since < 0 ? 1.15 : 1.0 + MIN(0.15, since * 0.03);
         total += w;
-        [rows addObject:@[o[1], @(w)]];
+        [rows addObject:[@{@"name": o[@"name"], @"rank": o[@"rank"], @"w": @(w)} mutableCopy]];
     }
-    (void)total;
-    [rows sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) { return [b[1] compare:a[1]]; }];
-    if ([rows.firstObject[1] doubleValue] - [rows.lastObject[1] doubleValue] < 0.01) return nil;   // ai cũng như nhau: chưa đoán được
-    // Gọn: chỉ người có khả năng gặp ≥ 50% (người vừa gặp thấp nên không hiện), tối đa 4 người.
+    if (!rows.count || total <= 0) return nil;
+    for (NSMutableDictionary *r in rows) r[@"p"] = @([r[@"w"] doubleValue] / total);
+    [rows sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [b[@"p"] compare:a[@"p"]]; }];
+    return rows;
+}
+
+// "⚔ Top 3 34% · Top 6 33% · Top 1 33%": người có thể gặp vòng sau (tối đa 3), tổng các người = 100%.
+- (NSString *)nextOpponentLine {
+    NSArray *odds = [self opponentOdds];
+    if (!odds.count) return nil;
     NSMutableArray *parts = [NSMutableArray array];
-    for (NSArray *r in rows) {
-        double pct = 100.0 * [r[1] doubleValue] * 0.95;   // tối đa 95%: không bao giờ chắc chắn
-        if (pct < 50 || parts.count >= 4) continue;
-        [parts addObject:[NSString stringWithFormat:@"Top %@ %.0f%%", r[0], pct]];
+    for (NSDictionary *r in odds) {
+        if (parts.count >= 3) break;
+        [parts addObject:[NSString stringWithFormat:@"Top %@ %.0f%%", r[@"rank"], 100.0 * [r[@"p"] doubleValue]]];
     }
-    return parts.count ? [parts componentsJoinedByString:@" · "] : nil;
+    if (odds.count > 3) [parts addObject:[NSString stringWithFormat:TFTL(@"+%lu người", @"+%lu more"), (unsigned long)(odds.count - 3)]];
+    return [parts componentsJoinedByString:@" · "];
 }
 
 // Hàng đồ bên trái: nhận diện bằng hình (so với icon MetaTFT). Nhận khi 2 lần liên tiếp giống nhau.
@@ -2083,10 +2193,53 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
     return 0;
 }
 
-// TL: chỉ khi đang xem sân đối thủ, đang giao tranh, hoặc gặp quái.
-- (NSString *)matchupLine {
-    if (!_tlMode || CFAbsoluteTimeGetCurrent() - _tlAt > 25) return nil;
+// Điểm sức mạnh ước tính của một đối thủ (đã xem sân thì dùng điểm thật, chưa thì theo máu + hạng).
+- (double)strengthOf:(NSString *)name base:(double)base {
+    NSNumber *os = _oppScore[name];
+    if (os) return os.doubleValue;
+    NSInteger oh = -1;
+    for (NSDictionary *p in _players) if ([self name:p[@"name"] matches:name]) oh = [p[@"hp"] integerValue];
+    NSInteger mh = [self myHP];
+    NSInteger orank = [self rankOf:name], mrank = [self myPlace];
+    return base + ((oh >= 0 && mh >= 0) ? (oh - mh) / 12.0 : 0) + ((orank && mrank) ? (mrank - orank) * 0.35 : 0);
+}
+
+- (double)myStrength {
     NSInteger lvl = _statePanel.level > 0 ? _statePanel.level : 3;
+    double my = _myScore > 0 ? _myScore : lvl * 1.2 + 2;
+    NSArray *rp = [_statePanel.round componentsSeparatedByString:@"-"];
+    NSInteger stage = rp.count == 2 ? [rp[0] integerValue] : 2;
+    NSInteger expectLvl = stage <= 1 ? 3 : (stage == 2 ? 4 : (stage == 3 ? 6 : (stage == 4 ? 7 : 8)));
+    return my + (lvl - expectLvl) * 0.9 + MAX(-3, MIN(3, _streak)) * 0.4;
+}
+
+// Khi chưa thấy sân ai: TL vòng này theo vòng đấu (quái) hoặc trung bình theo các đối thủ có thể gặp.
+- (NSString *)expectedWinLine {
+    if (![self inMatch]) return nil;
+    NSArray *rp = [_statePanel.round componentsSeparatedByString:@"-"];
+    if (rp.count != 2) return nil;
+    NSInteger st = [rp[0] integerValue], rd = [rp[1] integerValue];
+    if (rd == 4 && st >= 2) return nil;   // đi chợ
+    double my = [self myStrength];
+    if (st == 1 || rd == 7) return [NSString stringWithFormat:TFTL(@"🏆 TL vs quái %.0f%%", @"🏆 WR vs PvE %.0f%%"), MIN(97, 80 + my * 1.5)];
+    double base = _myScore > 0 ? _myScore : (_statePanel.level > 0 ? _statePanel.level : 3) * 1.2 + 2;
+    NSArray *odds = [self opponentOdds];
+    double p = 0;
+    if (odds.count) {
+        for (NSDictionary *o in odds) p += [o[@"p"] doubleValue] * (100.0 / (1.0 + exp(-(my - [self strengthOf:o[@"name"] base:base]) / 2.5)));
+    } else {   // chưa biết ai: so với mặt bằng sảnh (hạng + máu của bạn)
+        NSInteger mrank = [self myPlace];
+        double lobby = base + (mrank ? (mrank - 4.5) * 0.35 : 0);
+        p = 100.0 / (1.0 + exp(-(my - lobby) / 2.5));
+    }
+    p = MAX(5, MIN(95, p));
+    return [NSString stringWithFormat:TFTL(@"🏆 TL ~%.0f%%", @"🏆 WR ~%.0f%%"), p];
+}
+
+// TL: khi đang xem sân đối thủ, đang giao tranh, gặp quái; ngoài ra ước tính theo đối thủ có thể gặp.
+- (NSString *)matchupLine {
+    NSInteger lvl = _statePanel.level > 0 ? _statePanel.level : 3;
+    if (!_tlMode || CFAbsoluteTimeGetCurrent() - _tlAt > 25) return [self expectedWinLine];
     double my = _myScore > 0 ? _myScore : lvl * 1.2 + 2;
     // Bổ sung: cấp so với mốc chuẩn của vòng, chuỗi thắng/thua.
     NSArray *rp = [_statePanel.round componentsSeparatedByString:@"-"];
@@ -2435,6 +2588,29 @@ static NSInteger RoundValue(NSString *r) {
 
 - (void)runLevelAI:(NSString *)prompt update:(void (^)(NSString *, BOOL))update {
     if (!TFTBrandOK()) { update(TFTL(@"Bản TFT Coach bị sửa đổi. Hãy tải bản gốc để dùng AI.", @"This TFT Coach build was modified. Install the original to use AI."), YES); return; }
+    if ([TFTCloudAI active]) {
+        if (_cloudBusy) { update(TFTL(@"AI đang bận, thử lại sau vài giây.", @"AI is busy, try again in a few seconds."), YES); return; }
+        _cloudBusy = YES;
+        NSString *sys = [(TFTIsEnglish() ? kSystemKnowledgeEN : kSystemKnowledge) stringByAppendingString:
+                         TFTL(@"\nBạn đang xem dữ liệu đọc tự động từ màn hình ván Đấu Trường Chân Lý. Trả lời tiếng Việt, cực ngắn, chỉ việc cần làm ngay; không nhắc lại tên đội hình; không dùng markdown.",
+                              @"\nYou get game data read automatically from a live TFT screen. Be very short, only what to do now; don't repeat the comp name; no markdown.")];
+        NSString *p = [prompt stringByReplacingOccurrencesOfString:@" /no_think" withString:@""];
+        if (TFTGlobalStateText.length && ![p containsString:TFTGlobalStateText]) p = [p stringByAppendingFormat:TFTL(@"\nTrạng thái ván đọc từ màn hình: %@", @"\nGame state read from screen: %@"), TFTGlobalStateText];
+        __weak typeof(self) weakSelf = self;
+        [TFTCloudAI generateSystem:sys prompt:p completion:^(NSString *text, NSString *error) {
+            typeof(self) me = weakSelf;
+            if (!me) return;
+            me->_cloudBusy = NO;
+            NSString *a = StripThink(text ?: @"");
+            if (a.length) {
+                me->_hudAIText = [me shortAI:a];
+                me->_hudPreview.model = [me buildHUDModel];
+                [me->_pip refreshFrame];
+            }
+            update(a.length ? a : [TFTL(@"Lỗi AI: ", @"AI error: ") stringByAppendingString:error ?: @"?"], YES);
+        }];
+        return;
+    }
     if (!_engine || _busy) {
         update(_engine ? TFTL(@"AI đang bận, thử lại sau vài giây.", @"AI is busy, try again in a few seconds.")
                        : TFTL(@"Model chưa sẵn sàng. Vào tab “HUD & AI” để tải model.", @"Model not ready. Open the “HUD & AI” tab to load it."), YES);
@@ -2588,7 +2764,7 @@ static NSInteger RoundValue(NSString *r) {
 
 // Chờ 3 giây sau thay đổi cuối rồi mới chạy (đỡ tốn pin khi đang gõ).
 - (void)scheduleAutoAI {
-    if (!_autoAI || !_selectedComp || !_engine || ![self inMatch]) return;
+    if (!_autoAI || !_selectedComp || ![self aiReady] || ![self inMatch]) return;
     NSString *key = [self autoAIKey];
     if ([key isEqualToString:_lastAIKey]) return;
     [_autoAITimer invalidate];
@@ -2600,11 +2776,11 @@ static NSInteger RoundValue(NSString *r) {
 }
 
 - (void)runAutoAI {
-    if (!_autoAI || !_selectedComp || !_engine) return;
+    if (!_autoAI || !_selectedComp || ![self aiReady]) return;
     if (![self inMatch]) { [self updateAutoBox]; return; }   // chưa vào trận: không hướng dẫn
     // Khi ở nền chỉ chạy lúc đang Live (AI chuyển sang CPU); không Live thì đợi quay lại app.
     BOOL active = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
-    if ((!active && ![TFTScreenLink shared].live) || _busy) {
+    if ((!active && ![TFTScreenLink shared].live) || _busy || _cloudBusy) {
         __weak typeof(self) weakSelf = self;
         _autoAITimer = [NSTimer scheduledTimerWithTimeInterval:4.0 repeats:NO block:^(NSTimer *t) { (void)t; [weakSelf runAutoAI]; }];
         return;
