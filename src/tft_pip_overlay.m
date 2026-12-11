@@ -60,6 +60,9 @@ static void *kPossibleCtx = &kPossibleCtx;
             _pip.delegate = self;
             _pip.requiresLinearPlayback = YES;  // ẩn nút tua: HUD luôn theo ván thật, không tua cấp
             _pip.canStartPictureInPictureAutomaticallyFromInline = YES;
+            // Ẩn mọi nút trên HUD (cả nút X đóng): chỉ thu nhỏ / phóng to / vuốt vào mép màn hình.
+            // Tắt hẳn bằng nút "Tắt HUD nổi" trong app. (Tuỳ chọn ẩn của iOS, app cài ngoài nên dùng được.)
+            @try { [_pip setValue:@2 forKey:@"controlsStyle"]; } @catch (NSException *e) { (void)e; }
             [_pip addObserver:self forKeyPath:@"pictureInPicturePossible" options:NSKeyValueObservingOptionNew context:kPossibleCtx];
             _observing = YES;
         }
