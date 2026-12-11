@@ -70,11 +70,28 @@ static const uint16_t kTFTLinkPort = 47823;
     });
 }
 
+// Ngôn ngữ nhận dạng: tiếng Việt trước (iOS 17+ có), rồi tiếng Anh — đọc đúng dấu tên tướng, lõi, trang bị.
+static NSArray<NSString *> *OCRLanguages(void) {
+    static NSArray *langs;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        VNRecognizeTextRequest *probe = [VNRecognizeTextRequest new];
+        probe.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+        NSArray *sup = [probe supportedRecognitionLanguagesAndReturnError:nil] ?: @[];
+        NSMutableArray *l = [NSMutableArray array];
+        for (NSString *x in sup) if ([x.lowercaseString hasPrefix:@"vi"]) { [l addObject:x]; break; }
+        [l addObject:@"en-US"];
+        langs = l;
+    });
+    return langs;
+}
+
 static VNRecognizeTextRequest *MakeRequest(void) {
     VNRecognizeTextRequest *r = [VNRecognizeTextRequest new];
     r.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
+    r.recognitionLanguages = OCRLanguages();
     r.usesLanguageCorrection = NO;
-    r.minimumTextHeight = 0.015;
+    r.minimumTextHeight = 0.012;
     return r;
 }
 
@@ -284,7 +301,7 @@ static NSInteger NumberIn(NSString *s) {
     // Thắng / thua / hạng: chỉ nhận khi cả dòng chữ đúng là từ đó (tránh nhầm với chữ khác).
     NSRegularExpression *winRe = [NSRegularExpression regularExpressionWithPattern:@"^(chien thang|thang|victory|win)!?$" options:0 error:nil];
     NSRegularExpression *loseRe = [NSRegularExpression regularExpressionWithPattern:@"^(that bai|thua|defeat|lose)!?$" options:0 error:nil];
-    NSRegularExpression *placeRe = [NSRegularExpression regularExpressionWithPattern:@"^(hang|top|#|thu hang)\\s*#?\\s*([1-8])$" options:0 error:nil];
+    NSRegularExpression *placeRe = [NSRegularExpression regularExpressionWithPattern:@"^(hang|top|thu hang|ve thu|place)\\s*#?\\s*([1-8])$" options:0 error:nil];
     for (VNRecognizedTextObservation *ob in midObs) {
         VNRecognizedText *t = [ob topCandidates:1].firstObject;
         if (!t || t.confidence < 0.4) continue;

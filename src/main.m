@@ -381,6 +381,10 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         _lastResultRound = wl[@"r"];
         _placementSaved = [wl[@"p"] boolValue];
         _streak = [wl[@"s"] integerValue];
+        if (![ud boolForKey:@"placementsResetV1"]) {   // xoá hạng ghi nhầm ở bản trước
+            [ud removeObjectForKey:@"placements"];
+            [ud setBool:YES forKey:@"placementsResetV1"];
+        }
         _ownName = [ud stringForKey:@"ownName"];
         _nameSeen = [NSMutableDictionary dictionary];
         _oppHistory = [[ud arrayForKey:@"oppHistory"] mutableCopy] ?: [NSMutableArray array];
@@ -1577,7 +1581,7 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
         for (NSDictionary *c in champs) {
             NSString *cn = FoldName(c[@"name"]);
             if (cn.length < 2) continue;
-            if ([t isEqualToString:cn] || (cn.length >= 5 && EditDistance(t, cn) <= 1)) { best = c[@"name"]; break; }
+            if (FuzzyName(t, cn)) { best = c[@"name"]; break; }
         }
         if (best && ![used containsObject:best]) { [used addObject:best]; [hits addObject:@[best, e[1]]]; }
     }
@@ -1629,6 +1633,16 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
     return out;
 }
 
+// So tên đọc được với tên chuẩn: khớp hẳn, sai ít ký tự (tỉ lệ theo độ dài), hoặc một bên chứa bên kia.
+static BOOL FuzzyName(NSString *t, NSString *n) {
+    if (t.length < 3 || n.length < 3) return NO;
+    if ([t isEqualToString:n]) return YES;
+    NSUInteger m = MIN(t.length, n.length);
+    if (m >= 6 && ([t containsString:n] || [n containsString:t]) && (double)m / MAX(t.length, n.length) >= 0.7) return YES;
+    NSInteger allow = m >= 12 ? 2 : (m >= 6 ? 1 : 0);
+    return allow > 0 && EditDistance(t, n) <= allow;
+}
+
 - (BOOL)name:(NSString *)a matches:(NSString *)b {
     NSString *x = FoldName(a), *y = FoldName(b);
     if (x.length < 3 || y.length < 3) return NO;
@@ -1636,10 +1650,13 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
 }
 
 - (void)readLobbyList:(id)list mid:(id)mid round:(NSString *)round {
+    NSArray *midArr = [mid isKindOfClass:NSArray.class] ? mid : @[];
+    // Chọn trang bị / chọn lõi: đọc độc lập, không cần danh sách người chơi.
+    [self readItemOffer:midArr];
+    [self readAugmentOffer:midArr];
     NSArray *players = [self parsePlayerList:list];
     if (players.count >= 2) _players = players;
     if (!_players.count) return;
-    NSArray *midArr = [mid isKindOfClass:NSArray.class] ? mid : @[];
     // Tên xuất hiện giữa màn hình: tên của bạn (luôn trên bàn của bạn) và đối thủ khi giao tranh.
     NSMutableArray *onBoard = [NSMutableArray array];
     for (NSArray *e in midArr) {
@@ -1664,8 +1681,6 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
             break;
         }
     }
-    [self readAugmentOffer:midArr];
-    [self readItemOffer:midArr];
     // Máu của bạn → bảng Ván của bạn.
     NSInteger myHP = [self myHP];
     if (myHP >= 0 && myHP != _statePanel.hp) { _statePanel.hp = myHP; [_statePanel save]; }
@@ -1684,16 +1699,14 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
 // Đoán đối thủ vòng sau: game không xếp gặp lại những người vừa đấu gần đây (ước tính theo số người còn lại).
 - (NSString *)nextOpponentLine {
     if (_players.count < 3 || !_ownName) return nil;
-    NSInteger alive = _players.count;
-    NSInteger k = alive >= 7 ? 3 : (alive >= 5 ? 2 : (alive >= 4 ? 1 : 0));
-    NSArray *recent = _oppHistory.count > (NSUInteger)k ? [_oppHistory subarrayWithRange:NSMakeRange(_oppHistory.count - k, k)] : _oppHistory;
+    // Chia đều cho tất cả đối thủ còn sống (máu > 0).
     NSMutableArray *ranks = [NSMutableArray array];
     for (NSUInteger i = 0; i < _players.count; i++) {
         NSString *n = _players[i][@"name"];
         if ([self name:n matches:_ownName]) continue;
-        BOOL wasRecent = NO;
-        for (NSString *r in recent) if ([self name:r matches:n]) wasRecent = YES;
-        if (!wasRecent) [ranks addObject:@(i + 1)];
+        NSInteger hp = [_players[i][@"hp"] integerValue];
+        if (hp == 0) continue;
+        [ranks addObject:@(i + 1)];
     }
     if (!ranks.count) return nil;
     NSMutableArray *rs = [NSMutableArray array];
@@ -1715,7 +1728,7 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
         NSString *t = FoldName(e[0]);
         if (t.length < 4) continue;
         NSArray *hit = byName[t];
-        if (!hit) for (NSString *k in byName) if (k.length >= 6 && EditDistance(t, k) <= 1) { hit = byName[k]; break; }
+        if (!hit) for (NSString *k in byName) if (FuzzyName(t, k)) { hit = byName[k]; break; }
         if (!hit || [used containsObject:[hit[0] name]]) continue;
         [used addObject:[hit[0] name]];
         [found addObject:@{@"item": hit[0], @"group": hit[1], @"x": e[1]}];
@@ -1767,7 +1780,7 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
         for (NSDictionary *a in augs) {
             NSString *an = FoldName(a[@"name"]);
             if (an.length < 4) continue;
-            if ([t isEqualToString:an] || (an.length >= 6 && EditDistance(t, an) <= 1)) {
+            if (FuzzyName(t, an)) {
                 if (![used containsObject:a[@"name"]]) { [used addObject:a[@"name"]]; [found addObject:@{@"aug": a, @"x": e[1]}]; }
                 break;
             }
@@ -1865,6 +1878,14 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
     if (gold < 50) calc = [calc stringByAppendingFormat:TFTL(@" · thiếu %ld tới mốc %ld", @" · %ld to %ld"), (long)(10 - gold % 10), (long)((gold / 10 + 1) * 10)];
     [lines addObject:calc];
     return [lines componentsJoinedByString:@"\n"];
+}
+
+// Tỉ lệ thắng của bạn trong ván đang chơi.
+- (NSString *)gameWinLine {
+    NSInteger n = _gameWins + _gameLosses;
+    if (!n) return TFTL(@"Tỉ lệ thắng: chưa có vòng đấu nào", @"Win rate: no fights yet");
+    return [NSString stringWithFormat:TFTL(@"🏆 Tỉ lệ thắng của bạn: %ld thắng – %ld thua (%.0f%%)", @"🏆 Your win rate: %ldW – %ldL (%.0f%%)"),
+            (long)_gameWins, (long)_gameLosses, 100.0 * _gameWins / n];
 }
 
 // "Ván này 3T–2B (60%) · 12 trận: hạng TB 4.1 · Top4 58% · Top1 2"
@@ -1976,7 +1997,7 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
     m.level = _parsed.valid && _parsed.level > 0 ? _parsed.level : _statePanel.level;
     m.previewLevel = (_hudLevel > 0 && _hudLevel != m.level) ? _hudLevel : 0;
     m.live = [TFTScreenLink shared].live;
-    m.footer = [self statsLine];
+    m.footer = [self gameWinLine];
     if (![self inMatch]) {
         NSString *ph = TFTLivePhase();
         m.round = nil; m.gold = -1; m.level = 0; m.previewLevel = 0;
