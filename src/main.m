@@ -327,6 +327,10 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     NSString *_incomeRound, *_lastIncomeRound;
     BOOL _awaitIncome;
     CFAbsoluteTime _roundChangedAt;
+    double _myScore;                          // sức mạnh sân bạn (tộc/hệ kích hoạt + cấp)
+    NSMutableDictionary<NSString *, NSNumber *> *_oppScore;   // sức mạnh sân từng đối thủ (khi xem sân họ)
+    NSString *_tlTarget, *_tlMode;            // mode: scout / fight / pve
+    CFAbsoluteTime _tlAt;
     CFAbsoluteTime _itemOfferAt;
     NSInteger _shopMiss;
     NSInteger _xpCur, _xpNeed;
@@ -1459,6 +1463,7 @@ static bool OnPiece(const char *utf8, void *user) {
         _gameWins = _gameLosses = 0;
         _streak = 0;
         _lastIncome = 0; _lastIncomeRound = nil; _awaitIncome = NO;
+        _myScore = 0; [_oppScore removeAllObjects]; _tlMode = nil; _tlTarget = nil;
         _liveShop = nil;
         [_oppHistory removeAllObjects];
         _oppRound = nil;
@@ -1502,7 +1507,10 @@ static bool OnPiece(const char *utf8, void *user) {
         [self flashStatus:[NSString stringWithFormat:TFTL(@"Đã tự ghi kết quả trận: hạng %ld.", @"Game result saved: #%ld."), (long)place]];
     }
     [NSUserDefaults.standardUserDefaults setObject:@{@"w": @(_gameWins), @"l": @(_gameLosses), @"r": _lastResultRound ?: @"", @"p": @(_placementSaved), @"s": @(_streak)} forKey:@"gameWL"];
-    if ([self inMatch]) [self readLobbyList:st[@"list"] mid:st[@"mid"] round:r];
+    if ([self inMatch]) {
+        [self readLobbyList:st[@"list"] mid:st[@"mid"] round:r];
+        [self readBoardView:st[@"mid"] traits:st[@"traits"] round:r];
+    }
     NSArray *shop = [self inMatch] ? [self matchShop:st[@"bottom"]] : @[];
     if (shop.count >= 2) {
         _shopMiss = 0;
@@ -1896,6 +1904,97 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
     return [lines componentsJoinedByString:@"\n"];
 }
 
+// Điểm sức mạnh từ bảng tộc/hệ bên trái: mỗi mốc kích hoạt cộng điểm, mốc cao cộng nhiều hơn.
+- (double)traitScore:(id)traits {
+    if (![traits isKindOfClass:NSArray.class]) return -1;
+    NSDictionary *bp = [TFTMetaStore.shared traitBreakpoints];
+    NSMutableDictionary *byFold = [NSMutableDictionary dictionary];
+    for (NSString *n in bp) byFold[FoldName(n)] = bp[n];
+    NSRegularExpression *cnt = [NSRegularExpression regularExpressionWithPattern:@"(\\d{1,2})\\s*/\\s*(\\d{1,2})" options:0 error:nil];
+    NSArray *sorted = [traits sortedArrayUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) { return [b[2] compare:a[2]]; }];
+    double score = 0; NSInteger found = 0;
+    for (NSUInteger i = 0; i < sorted.count; i++) {
+        NSString *t = sorted[i][0];
+        NSArray *mins = nil;
+        NSString *f = FoldName(t);
+        for (NSString *k in byFold) if (FuzzyName(f, k)) { mins = byFold[k]; break; }
+        if (!mins) continue;
+        // số đếm "a/b" ngay dưới tên tộc/hệ (hoặc cùng dòng)
+        NSInteger a = -1;
+        for (NSUInteger j = i; j < MIN(sorted.count, i + 3) && a < 0; j++) {
+            NSString *c = sorted[j][0];
+            if (j > i && [sorted[i][2] doubleValue] - [sorted[j][2] doubleValue] > 0.07) break;
+            NSTextCheckingResult *m = [cnt firstMatchInString:c options:0 range:NSMakeRange(0, c.length)];
+            if (m) a = [[c substringWithRange:[m rangeAtIndex:1]] integerValue];
+        }
+        if (a < 0) continue;
+        found++;
+        NSInteger tier = 0;
+        for (NSNumber *mn in mins) if (a >= mn.integerValue) tier++;
+        BOOL unique = mins.count == 1 && [mins[0] integerValue] == 1;
+        score += unique ? 0.6 : tier * (1.0 + 0.5 * tier);
+    }
+    return found ? score : -1;
+}
+
+// Sân đang xem: chỉ tên bạn = sân bạn; chỉ tên đối thủ = đang xem sân họ; cả hai = đang giao tranh.
+- (void)readBoardView:(id)mid traits:(id)traits round:(NSString *)round {
+    if (!_ownName || !_players.count) return;
+    if (!_oppScore) _oppScore = [NSMutableDictionary dictionary];
+    NSArray *midArr = [mid isKindOfClass:NSArray.class] ? mid : @[];
+    BOOL own = NO; NSString *opp = nil;
+    for (NSArray *e in midArr) {
+        if (![e isKindOfClass:NSArray.class] || !e.count) continue;
+        if ([self name:e[0] matches:_ownName]) { own = YES; continue; }
+        for (NSDictionary *p in _players) if ([self name:e[0] matches:p[@"name"]]) { opp = p[@"name"]; break; }
+    }
+    double ts = [self traitScore:traits];
+    NSInteger lvl = _statePanel.level > 0 ? _statePanel.level : 3;
+    NSArray *rp = [round componentsSeparatedByString:@"-"];
+    BOOL pve = rp.count == 2 && ([rp[0] integerValue] == 1 || [rp[1] integerValue] == 7);
+    CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
+    if (own && !opp) {
+        if (ts >= 0) _myScore = ts + lvl * 1.2;
+        if (pve) { _tlMode = @"pve"; _tlTarget = nil; _tlAt = now; }
+    } else if (opp && !own) {
+        if (ts >= 0) _oppScore[opp] = @(ts + lvl * 1.2);   // cấp họ chưa đọc được → dùng cấp bạn làm mốc
+        _tlMode = @"scout"; _tlTarget = opp; _tlAt = now;
+    } else if (opp && own) {
+        _tlMode = @"fight"; _tlTarget = opp; _tlAt = now;
+    }
+}
+
+- (NSInteger)rankOf:(NSString *)name {
+    for (NSUInteger i = 0; i < _players.count; i++) if ([self name:_players[i][@"name"] matches:name]) return (NSInteger)i + 1;
+    return 0;
+}
+
+// TL: chỉ khi đang xem sân đối thủ, đang giao tranh, hoặc gặp quái.
+- (NSString *)matchupLine {
+    if (!_tlMode || CFAbsoluteTimeGetCurrent() - _tlAt > 25) return nil;
+    NSInteger lvl = _statePanel.level > 0 ? _statePanel.level : 3;
+    double my = _myScore > 0 ? _myScore : lvl * 1.2 + 2;
+    if ([_tlMode isEqualToString:@"pve"]) {
+        double p = MIN(97, 80 + my * 1.5);
+        return [NSString stringWithFormat:TFTL(@"🏆 TL vs quái %.0f%%", @"🏆 WR vs PvE %.0f%%"), p];
+    }
+    if (!_tlTarget) return nil;
+    NSNumber *os = _oppScore[_tlTarget];
+    double opp;
+    if (os) opp = os.doubleValue;
+    else {   // chưa xem sân họ: ước tính theo chênh lệch máu
+        NSInteger oh = -1;
+        for (NSDictionary *p in _players) if ([self name:p[@"name"] matches:_tlTarget]) oh = [p[@"hp"] integerValue];
+        NSInteger mh = [self myHP];
+        opp = my + ((oh >= 0 && mh >= 0) ? (oh - mh) / 15.0 : 0);
+    }
+    double p = 100.0 / (1.0 + exp(-(my - opp) / 2.5));
+    p = MAX(5, MIN(95, p));
+    NSInteger rank = [self rankOf:_tlTarget];
+    NSString *who = rank ? [NSString stringWithFormat:@"Top %ld", (long)rank] : _tlTarget;
+    return [NSString stringWithFormat:TFTL(@"🏆 TL vs %@ %.0f%%%@", @"🏆 WR vs %@ %.0f%%%@"), who, p, os ? @"" : TFTL(@" (ước tính)", @" (est.)")];
+}
+
 // Tỉ lệ thắng của bạn trong ván đang chơi.
 - (NSString *)gameWinLine {
     NSInteger n = _gameWins + _gameLosses;
@@ -2012,7 +2111,7 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
     m.level = _parsed.valid && _parsed.level > 0 ? _parsed.level : _statePanel.level;
     m.previewLevel = (_hudLevel > 0 && _hudLevel != m.level) ? _hudLevel : 0;
     m.live = [TFTScreenLink shared].live;
-    m.footer = [self gameWinLine];
+    m.footer = [self matchupLine] ?: @"";
     if (![self inMatch]) {
         NSString *ph = TFTLivePhase();
         m.round = nil; m.gold = -1; m.level = 0; m.previewLevel = 0;
@@ -2071,7 +2170,7 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
     m.alive = _players.count;
     m.hp = [self myHP];
     NSString *opp = [self nextOpponentLine];
-    if (opp) m.footer = [NSString stringWithFormat:@"%@ · ⚔ %@", m.footer ?: @"", opp];   // "🏆 TL 70% · ⚔ Top 4 90% · Top 7 50%"
+    if (opp) m.footer = m.footer.length ? [NSString stringWithFormat:@"%@ · ⚔ %@", m.footer, opp] : [@"⚔ " stringByAppendingString:opp];
     NSString *inc = [self incomeLine];
     NSString *shopLine = [self shopAdviceLine];
     if (shopLine) [shortAdv insertObject:shopLine atIndex:0];
@@ -2094,7 +2193,7 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
 
     // Giữ ổn định: chỉ đổi lời khuyên khi tình huống đổi (vòng, cấp, mốc 10 vàng, shop, lõi, hạng, câu AI).
     NSString *key = [NSString stringWithFormat:@"%@|%ld|%ld|%ld|%ld|%@|%d|%ld|%@|%lu|%@",
-                     m.round, (long)m.level, (long)(m.gold / 10), (long)_streak, (long)_lastIncome, [_liveShop componentsJoinedByString:@","],
+                     m.round, (long)m.level, (long)(m.gold / 10), (long)_streak, (long)_lastIncome, [[_liveShop componentsJoinedByString:@","] stringByAppendingString:[self matchupLine] ?: @""],
                      (_augOffer.count && CFAbsoluteTimeGetCurrent() - _augOfferAt < 15) + 2 * (_itemOffer.count && CFAbsoluteTimeGetCurrent() - _itemOfferAt < 20), (long)m.place,
                      _selectedComp.compId, (unsigned long)m.decision.hash, _autoAIRunning ? @"ai" : @""];
     if ([key isEqualToString:_hudKey] && _hudCache) {

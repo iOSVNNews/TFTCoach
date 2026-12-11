@@ -1107,6 +1107,17 @@ static NSString *LcRole(NSString *r) {
     return @[];
 }
 
+- (NSDictionary<NSString *, NSArray<NSNumber *> *> *)traitBreakpoints {
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    for (id x in Arr(_lookup[@"traits"])) {
+        NSDictionary *t = Dict(x);
+        NSMutableArray *mins = [NSMutableArray array];
+        for (id e in Arr(t[@"effects"])) { NSInteger m = [Dict(e)[@"minUnits"] integerValue]; if (m > 0) [mins addObject:@(m)]; }
+        if (Str(t[@"name"]).length && mins.count) out[Str(t[@"name"])] = mins;
+    }
+    return out;
+}
+
 - (void)ensureLookup:(void (^)(void))done {
     [self loadLolchessRefsIfNeeded];
     if (!_augGlobal) {

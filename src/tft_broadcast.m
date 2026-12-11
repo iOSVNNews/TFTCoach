@@ -35,7 +35,7 @@ static const uint16_t kTFTLinkPort = 47823;
     BOOL _rotated, _rotateLeft, _sawLandscape;
     BOOL _flip;                 // hình bị ngược 180° → lật lại
     int _miss;                  // số khung liên tiếp không đọc được gì trong trận
-    NSArray *_listTexts, *_midTexts;
+    NSArray *_listTexts, *_midTexts, *_traitTexts;
     NSInteger _xpCur, _xpNeed;
     NSArray *_lastShop;
     NSInteger _placement;                   // hạng cuối trận (0 = chưa có)
@@ -173,11 +173,20 @@ static NSInteger NumberIn(NSString *s) {
     if (even) { @autoreleasepool { shopObs = OCR(img, ctx, shopROI, 1500); } }
     CGRect midROI  = CGRectMake(0.06, 0.18, 0.88, 0.64);    // giữa: tên người chơi, thẻ lõi, Thắng/Thua
     CGRect listROI = CGRectMake(0.80, 0.22, 0.20, 0.72);    // danh sách người chơi + máu bên phải
-    NSArray *listObs;
+    CGRect traitROI = CGRectMake(0.04, 0.30, 0.20, 0.62);   // bảng tộc/hệ bên trái (của sân đang xem)
+    NSArray *listObs, *traitObs = @[];
     midObs = @[]; listObs = @[];
     if (!even) {
         @autoreleasepool { midObs   = OCR(img, ctx, midROI, 1400); }
         @autoreleasepool { listObs  = OCR(img, ctx, listROI, 700); }
+        @autoreleasepool { traitObs = OCR(img, ctx, traitROI, 700); }
+    }
+    NSMutableArray *tt = [NSMutableArray array];
+    for (VNRecognizedTextObservation *ob in traitObs) {
+        VNRecognizedText *t = [ob topCandidates:1].firstObject;
+        if (!t) continue;
+        CGPoint c = Center(ob, traitROI);
+        [tt addObject:@[t.string, @(c.x), @(c.y)]];
     }
     NSMutableArray *lt = [NSMutableArray array], *mt = [NSMutableArray array];
     for (VNRecognizedTextObservation *ob in listObs) {
@@ -278,8 +287,8 @@ static NSInteger NumberIn(NSString *s) {
     BOOL inGame = round != nil || marker || (CFAbsoluteTimeGetCurrent() - _roundSeenAt < 20 && _roundSeenAt > 0);
     // Không đọc được gì ở các ô quen thuộc nhiều khung liền → có thể hình bị ngược, thử lật.
     if (!round && !marker && gold < 0) { if (++_miss >= 6) { _flip = !_flip; _miss = 0; } } else _miss = 0;
-    if (!even) { _listTexts = inGame ? lt : @[]; _midTexts = inGame ? mt : @[]; }
-    if (!inGame) { _listTexts = @[]; _midTexts = @[]; }
+    if (!even) { _listTexts = inGame ? lt : @[]; _midTexts = inGame ? mt : @[]; _traitTexts = inGame ? tt : @[]; }
+    if (!inGame) { _listTexts = @[]; _midTexts = @[]; _traitTexts = @[]; }
     if (!inGame) { gold = -1; level = -1; [bottomTexts removeAllObjects]; _lastShop = @[]; }
     // Chỉ chấp nhận khi đọc giống nhau 2 lần liên tiếp để tránh nhiễu.
     BOOL changed = NO;
@@ -363,6 +372,7 @@ static NSInteger NumberIn(NSString *s) {
     msg[@"bottom"] = bottomTexts;
     msg[@"list"] = _listTexts ?: @[];
     msg[@"mid"] = _midTexts ?: @[];
+    msg[@"traits"] = _traitTexts ?: @[];
     msg[@"changed"] = @(changed);
     return msg;
 }

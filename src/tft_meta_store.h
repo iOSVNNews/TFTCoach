@@ -108,6 +108,8 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 - (void)ensureLookup:(void (^)(void))done;
 // Đồ gợi ý cho tướng (từ lolchess.gg), dạng mã trang bị.
 - (NSArray<NSString *> *)recommendedItemKeysForChampionName:(NSString *)name;
+// Mốc kích hoạt tộc/hệ: tên → @[@2, @4, @6…]
+- (NSDictionary<NSString *, NSArray<NSNumber *> *> *)traitBreakpoints;
 // Đội tự build (lưu trong máy).
 - (NSArray<TFTMetaComp *> *)customComps;
 - (void)saveCustomComp:(TFTMetaComp *)comp;
