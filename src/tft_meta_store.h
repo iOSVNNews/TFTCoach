@@ -103,6 +103,8 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 - (NSArray<NSDictionary *> *)allAugments;
 // Trang bị hoàn chỉnh theo nhóm: @{@"normal"|@"radiant"|@"artifact"|@"emblem": @[TFTMetaItem]}
 - (NSDictionary<NSString *, NSArray<TFTMetaItem *> *> *)itemCatalog;
+// Tải bảng tướng / trang bị / lõi (và bậc lõi) nếu chưa có. done gọi trên main thread.
+- (void)ensureLookup:(void (^)(void))done;
 // Đội tự build (lưu trong máy).
 - (NSArray<TFTMetaComp *> *)customComps;
 - (void)saveCustomComp:(TFTMetaComp *)comp;

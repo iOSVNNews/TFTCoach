@@ -1026,6 +1026,22 @@ static BOOL HasTankItem(TFTMetaUnit *u) {
     return NO;
 }
 
+- (void)ensureLookup:(void (^)(void))done {
+    if (!_augGlobal) {
+        [self getJSON:@"https://api-hc.metatft.com/tft-stat-api/augments_tiers" referer:@"https://www.metatft.com/augments" done:^(id json, NSString *err) {
+            NSArray *list = Arr(Dict(Dict(Dict(json)[@"content"])[@"content"])[@"tierList"]);
+            if (list.count) self->_augGlobal = list;
+        }];
+    }
+    if (_lookup.count) { dispatch_async(dispatch_get_main_queue(), ^{ done(); }); return; }
+    [self loadLookupForSet:_metatftSet ?: @"TFTSet19" done:^(NSDictionary *lookup) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (lookup.count) self->_lookup = lookup;
+            done();
+        });
+    }];
+}
+
 - (NSArray<NSDictionary *> *)allAugments {
     NSMutableDictionary *tierOf = [NSMutableDictionary dictionary];
     for (id tierObj in _augGlobal) {
@@ -1038,7 +1054,7 @@ static BOOL HasTankItem(TFTMetaUnit *u) {
         NSString *name = Str(a[@"name"]), *api = Str(a[@"apiName"]);
         if (name.length < 3) continue;
         [out addObject:@{@"name": name, @"key": [api hasPrefix:@"DA_"] ? [api substringFromIndex:3] : api,
-                         @"rarity": Str(a[@"rarity"]), @"tier": tierOf[api] ?: @""}];
+                         @"rarity": Str(a[@"rarity"]), @"tier": tierOf[api] ?: @"", @"api": api}];
     }
     return out;
 }
@@ -1233,6 +1249,24 @@ static BOOL HasTankItem(TFTMetaUnit *u) {
     // Đội tự build: giữ đúng đội của bạn (đội cuối + các cấp suy ra), mượn lịch lên cấp / roll / lõi của đội meta gần giống nhất.
     if ([comp.source isEqualToString:@"custom"]) {
         TFTCompGuide *mine = [self fallbackGuideForComp:comp];
+        NSMutableArray *picked = [NSMutableArray array];
+        if (comp.augments.count) {
+            NSMutableDictionary *ref = [NSMutableDictionary dictionary];
+            for (id x in Arr(_lookup[@"augments"])) ref[Str(Dict(x)[@"name"])] = x;
+            for (NSString *n in comp.augments) {
+                NSDictionary *a = Dict(ref[n]);
+                TFTMetaItem *it = [TFTMetaItem new];
+                NSString *api = Str(a[@"apiName"]);
+                it.key = [api hasPrefix:@"DA_"] ? [api substringFromIndex:3] : api;
+                it.name = n;
+                it.rarity = Str(a[@"rarity"]);
+                it.desc = a.count ? TFTFormatGameText(Str(a[@"desc"]), a) : @"";
+                it.tier = TFTL(@"Bạn chọn", @"Your pick");
+                it.imageURL = api.length ? [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/augments/%@.png", api.lowercaseString] : @"";
+                [picked addObject:it];
+            }
+            mine.augments = picked;
+        }
         double sc = 0;
         TFTMetaComp *near = [self closestMetaTFTCompTo:comp score:&sc];
         if (!near || sc < 0.3) {
@@ -1243,7 +1277,7 @@ static BOOL HasTankItem(TFTMetaUnit *u) {
         [self loadGuideForComp:near done:^(TFTCompGuide *g) {
             if (g.timing.count) mine.timing = g.timing;
             if (g.rollLevel) mine.rollLevel = g.rollLevel;
-            if (g.augments.count) mine.augments = g.augments;
+            if (g.augments.count) mine.augments = picked.count ? [picked arrayByAddingObjectsFromArray:g.augments] : g.augments;
             if (g.generalAugments.count) mine.generalAugments = g.generalAugments;
             mine.note = [NSString stringWithFormat:TFTL(@"Đội tự build · lịch lên cấp, roll, lõi theo đội gần giống: %@", @"Custom comp · levelling, roll and augments from closest comp: %@"), near.name];
             done(mine);

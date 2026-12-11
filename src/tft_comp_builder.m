@@ -182,6 +182,10 @@ static UIButton *Pill(NSString *title, NSString *symbol, UIColor *color, id targ
     [st addArrangedSubview:_grid];
     [self reloadCurrent];
     [self reloadGrid];
+    [TFTMetaStore.shared ensureLookup:^{
+        self->_catalog = [TFTMetaStore.shared itemCatalog];
+        [self reloadGrid];
+    }];
 }
 
 - (NSArray<TFTMetaItem *> *)currentList {
@@ -213,7 +217,7 @@ static UIButton *Pill(NSString *title, NSString *symbol, UIColor *color, id targ
     NSArray *list = [self currentList];
     if (!list.count) {
         UILabel *l = [UILabel new];
-        l.text = TFTL(@"Chưa có dữ liệu (mở tab Đội hình để tải meta).", @"No data yet (open the Comps tab to load meta).");
+        l.text = TFTL(@"Đang tải danh sách trang bị…", @"Loading items…");
         l.numberOfLines = 0;
         l.font = TFTRoundedFont(13, UIFontWeightRegular);
         l.textColor = UIColor.secondaryLabelColor;
@@ -247,6 +251,189 @@ static UIButton *Pill(NSString *title, NSString *symbol, UIColor *color, id targ
 }
 @end
 
+#pragma mark - Chọn lõi
+
+@interface TFTAugmentPickerViewController : UIViewController
+@property (nonatomic, copy) void (^onDone)(NSArray<NSDictionary *> *augs);   // @{name, key}
+- (instancetype)initWithPicked:(NSArray<NSDictionary *> *)picked;
+@end
+
+@implementation TFTAugmentPickerViewController {
+    NSMutableArray<NSDictionary *> *_picked;
+    UISegmentedControl *_seg;
+    UITextField *_search;
+    UIStackView *_list, *_current;
+}
+
+- (instancetype)initWithPicked:(NSArray<NSDictionary *> *)picked {
+    if ((self = [super init])) _picked = [picked mutableCopy] ?: [NSMutableArray array];
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = BGColor();
+    self.title = TFTL(@"Chọn lõi", @"Pick augments");
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:TFTL(@"Xong", @"Done") style:UIBarButtonItemStyleDone target:self action:@selector(done)];
+    UIScrollView *sv = [UIScrollView new];
+    sv.translatesAutoresizingMaskIntoConstraints = NO;
+    sv.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    [self.view addSubview:sv];
+    UIStackView *st = [UIStackView new];
+    st.axis = UILayoutConstraintAxisVertical;
+    st.spacing = 10;
+    st.translatesAutoresizingMaskIntoConstraints = NO;
+    [sv addSubview:st];
+    [NSLayoutConstraint activateConstraints:@[
+        [sv.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [sv.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [sv.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [sv.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [st.topAnchor constraintEqualToAnchor:sv.contentLayoutGuide.topAnchor constant:12],
+        [st.bottomAnchor constraintEqualToAnchor:sv.contentLayoutGuide.bottomAnchor constant:-24],
+        [st.leadingAnchor constraintEqualToAnchor:sv.frameLayoutGuide.leadingAnchor constant:16],
+        [st.trailingAnchor constraintEqualToAnchor:sv.frameLayoutGuide.trailingAnchor constant:-16],
+    ]];
+    [st addArrangedSubview:Section(TFTL(@"Đã chọn (tối đa 3)", @"Picked (max 3)"))];
+    _current = [UIStackView new];
+    _current.axis = UILayoutConstraintAxisVertical;
+    _current.spacing = 6;
+    [st addArrangedSubview:_current];
+    _seg = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Kim cương", @"Prismatic"), TFTL(@"Vàng", @"Gold"), TFTL(@"Bạc", @"Silver")]];
+    _seg.selectedSegmentIndex = 0;
+    [_seg addTarget:self action:@selector(reloadList) forControlEvents:UIControlEventValueChanged];
+    [st addArrangedSubview:_seg];
+    _search = [UITextField new];
+    _search.placeholder = TFTL(@"Tìm lõi…", @"Search augments…");
+    _search.font = TFTRoundedFont(15, UIFontWeightRegular);
+    _search.textColor = UIColor.whiteColor;
+    _search.backgroundColor = [UIColor colorWithWhite:1 alpha:0.06];
+    _search.layer.cornerRadius = 10;
+    _search.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 10, 10)];
+    _search.leftViewMode = UITextFieldViewModeAlways;
+    _search.clearButtonMode = UITextFieldViewModeWhileEditing;
+    [_search addTarget:self action:@selector(reloadList) forControlEvents:UIControlEventEditingChanged];
+    [_search.heightAnchor constraintEqualToConstant:40].active = YES;
+    [st addArrangedSubview:_search];
+    _list = [UIStackView new];
+    _list.axis = UILayoutConstraintAxisVertical;
+    _list.spacing = 6;
+    [st addArrangedSubview:_list];
+    [self reloadCurrent];
+    [self reloadList];
+    [TFTMetaStore.shared ensureLookup:^{ [self reloadList]; }];
+}
+
+static NSInteger TierRank(NSString *t) {
+    NSString *u = t.uppercaseString;
+    return [u hasPrefix:@"S"] ? 0 : [u hasPrefix:@"A"] ? 1 : [u hasPrefix:@"B"] ? 2 : [u hasPrefix:@"C"] ? 3 : [u hasPrefix:@"D"] ? 4 : 5;
+}
+
+- (UIControl *)rowFor:(NSDictionary *)a picked:(BOOL)picked {
+    UIControl *row = [UIControl new];
+    row.backgroundColor = picked ? [UIColor colorWithRed:0.55 green:0.35 blue:0.95 alpha:0.25] : [UIColor colorWithWhite:1 alpha:0.05];
+    row.layer.cornerRadius = 10;
+    [row.heightAnchor constraintEqualToConstant:46].active = YES;
+    UIImageView *iv = [UIImageView new];
+    iv.translatesAutoresizingMaskIntoConstraints = NO;
+    iv.layer.cornerRadius = 6;
+    iv.clipsToBounds = YES;
+    iv.userInteractionEnabled = NO;
+    NSString *api = [a[@"api"] length] ? a[@"api"] : a[@"key"];
+    [TFTImageLoader loadURL:[NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/augments/%@.png", [api lowercaseString]] into:iv];
+    UILabel *name = [UILabel new];
+    name.translatesAutoresizingMaskIntoConstraints = NO;
+    name.text = a[@"name"];
+    name.font = TFTRoundedFont(15, UIFontWeightSemibold);
+    name.textColor = UIColor.whiteColor;
+    UILabel *tier = [UILabel new];
+    tier.translatesAutoresizingMaskIntoConstraints = NO;
+    tier.text = [a[@"tier"] length] ? a[@"tier"] : @"";
+    tier.font = TFTRoundedFont(13, UIFontWeightBold);
+    tier.textColor = TFTTierColor(a[@"tier"] ?: @"");
+    for (UIView *v in @[iv, name, tier]) [row addSubview:v];
+    [NSLayoutConstraint activateConstraints:@[
+        [iv.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:8],
+        [iv.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+        [iv.widthAnchor constraintEqualToConstant:32], [iv.heightAnchor constraintEqualToConstant:32],
+        [name.leadingAnchor constraintEqualToAnchor:iv.trailingAnchor constant:10],
+        [name.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+        [name.trailingAnchor constraintLessThanOrEqualToAnchor:tier.leadingAnchor constant:-8],
+        [tier.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-12],
+        [tier.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+    ]];
+    TFTAddPressAnimation(row);
+    return row;
+}
+
+- (void)reloadCurrent {
+    for (UIView *v in _current.arrangedSubviews) { [_current removeArrangedSubview:v]; [v removeFromSuperview]; }
+    if (!_picked.count) {
+        UILabel *l = [UILabel new];
+        l.text = TFTL(@"Chưa chọn lõi (để trống thì AI dùng lõi của đội meta gần giống).", @"None (empty = AI uses the closest meta comp's augments).");
+        l.numberOfLines = 0;
+        l.font = TFTRoundedFont(13, UIFontWeightRegular);
+        l.textColor = UIColor.secondaryLabelColor;
+        [_current addArrangedSubview:l];
+    }
+    for (NSDictionary *a in _picked) {
+        UIControl *r = [self rowFor:a picked:YES];
+        r.accessibilityIdentifier = a[@"name"];
+        [r addTarget:self action:@selector(removeTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [_current addArrangedSubview:r];
+    }
+}
+
+- (void)reloadList {
+    for (UIView *v in _list.arrangedSubviews) { [_list removeArrangedSubview:v]; [v removeFromSuperview]; }
+    NSArray *rar = @[@"Prismatic", @"Gold", @"Silver"];
+    NSString *want = rar[MAX(0, _seg.selectedSegmentIndex)];
+    NSString *q = _search.text.lowercaseString ?: @"";
+    NSMutableArray *rows = [NSMutableArray array];
+    for (NSDictionary *a in [TFTMetaStore.shared allAugments]) {
+        if (![[a[@"rarity"] lowercaseString] containsString:want.lowercaseString]) continue;
+        if (q.length && ![[a[@"name"] lowercaseString] containsString:q]) continue;
+        [rows addObject:a];
+    }
+    [rows sortUsingComparator:^NSComparisonResult(NSDictionary *x, NSDictionary *y) {
+        NSInteger a = TierRank(x[@"tier"]), b = TierRank(y[@"tier"]);
+        return a != b ? (a < b ? NSOrderedAscending : NSOrderedDescending) : [x[@"name"] localizedCompare:y[@"name"]];
+    }];
+    if (!rows.count) {
+        UILabel *l = [UILabel new];
+        l.text = TFTL(@"Đang tải danh sách lõi…", @"Loading augments…");
+        l.font = TFTRoundedFont(13, UIFontWeightRegular);
+        l.textColor = UIColor.secondaryLabelColor;
+        [_list addArrangedSubview:l];
+    }
+    for (NSDictionary *a in rows) {
+        UIControl *r = [self rowFor:a picked:NO];
+        r.accessibilityIdentifier = a[@"name"];
+        [r addTarget:self action:@selector(addTapped:) forControlEvents:UIControlEventTouchUpInside];
+        [_list addArrangedSubview:r];
+    }
+}
+
+- (void)addTapped:(UIControl *)r {
+    if (_picked.count >= 3) { [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeWarning]; return; }
+    for (NSDictionary *a in _picked) if ([a[@"name"] isEqualToString:r.accessibilityIdentifier]) return;
+    for (NSDictionary *a in [TFTMetaStore.shared allAugments]) if ([a[@"name"] isEqualToString:r.accessibilityIdentifier]) { [_picked addObject:a]; break; }
+    [[UISelectionFeedbackGenerator new] selectionChanged];
+    [self reloadCurrent];
+}
+
+- (void)removeTapped:(UIControl *)r {
+    NSIndexSet *ix = [_picked indexesOfObjectsPassingTest:^BOOL(NSDictionary *a, NSUInteger i, BOOL *stop) { return [a[@"name"] isEqualToString:r.accessibilityIdentifier]; }];
+    [_picked removeObjectsAtIndexes:ix];
+    [self reloadCurrent];
+}
+
+- (void)done {
+    if (self.onDone) self.onDone(_picked);
+    [self.navigationController popViewControllerAnimated:YES];
+}
+@end
+
 #pragma mark - Tự build đội hình
 
 @implementation TFTCompBuilderViewController {
@@ -260,6 +447,8 @@ static UIButton *Pill(NSString *title, NSString *symbol, UIColor *color, id targ
     UILabel *_teamTitle;
     UIScrollView *_savedRow;
     UIStackView *_savedStack;
+    NSMutableArray<NSDictionary *> *_augs;   // @{name, key}
+    UIButton *_augButton;
 }
 
 - (instancetype)initWithComp:(TFTMetaComp *)comp {
@@ -267,6 +456,9 @@ static UIButton *Pill(NSString *title, NSString *symbol, UIColor *color, id targ
         _compId = comp.compId.length && [comp.source isEqualToString:@"custom"] ? comp.compId : [@"custom:" stringByAppendingString:NSUUID.UUID.UUIDString];
         _team = [NSMutableArray array];
         for (TFTMetaUnit *u in comp.units) [_team addObject:[TFTMetaUnit unitFromDictionary:[u dictionary]]];
+        _augs = [NSMutableArray array];
+        for (NSUInteger i = 0; i < comp.augments.count; i++)
+            [_augs addObject:@{@"name": comp.augments[i], @"key": i < comp.augmentKeys.count ? comp.augmentKeys[i] : @""}];
         self.title = TFTL(@"Tự build đội hình", @"Build your comp");
         _nameField = [UITextField new];
         _nameField.text = comp.name.length ? comp.name : TFTL(@"Đội của tôi", @"My comp");
@@ -350,6 +542,11 @@ static UIButton *Pill(NSString *title, NSString *symbol, UIColor *color, id targ
     _teamGrid.tileW = 60; _teamGrid.tileH = 80; _teamGrid.gap = 8;
     [st addArrangedSubview:_teamGrid];
 
+    [st addArrangedSubview:Section(TFTL(@"Lõi", @"Augments"))];
+    _augButton = Pill(@"", @"sparkles", [UIColor colorWithWhite:1 alpha:0.10], self, @selector(pickAugs));
+    [st addArrangedSubview:_augButton];
+    [self refreshAugButton];
+
     UIStackView *actions = [[UIStackView alloc] initWithArrangedSubviews:@[
         Pill(TFTL(@"Lưu", @"Save"), @"square.and.arrow.down.fill", [UIColor colorWithRed:0.25 green:0.45 blue:0.95 alpha:1], self, @selector(save)),
         Pill(TFTL(@"Theo đội này", @"Follow"), @"sparkle", [UIColor colorWithRed:0.55 green:0.35 blue:0.95 alpha:1], self, @selector(follow)),
@@ -384,6 +581,28 @@ static UIButton *Pill(NSString *title, NSString *symbol, UIColor *color, id targ
     [self reloadSaved];
     [self reloadTeam];
     [self reloadChamps];
+    [TFTMetaStore.shared ensureLookup:^{ [self reloadChamps]; }];
+}
+
+- (void)refreshAugButton {
+    UIButtonConfiguration *c = _augButton.configuration;
+    NSMutableArray *n = [NSMutableArray array];
+    for (NSDictionary *a in _augs) [n addObject:a[@"name"]];
+    c.title = n.count ? [n componentsJoinedByString:@" · "] : TFTL(@"Chọn lõi cho đội (tuỳ chọn)", @"Pick augments (optional)");
+    c.titleLineBreakMode = NSLineBreakByTruncatingTail;
+    _augButton.configuration = c;
+}
+
+- (void)pickAugs {
+    TFTAugmentPickerViewController *ap = [[TFTAugmentPickerViewController alloc] initWithPicked:_augs];
+    __weak typeof(self) w = self;
+    ap.onDone = ^(NSArray<NSDictionary *> *augs) {
+        typeof(self) me = w;
+        if (!me) return;
+        me->_augs = [augs mutableCopy];
+        [me refreshAugButton];
+    };
+    [self.navigationController pushViewController:ap animated:YES];
 }
 
 - (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
@@ -392,6 +611,8 @@ static UIButton *Pill(NSString *title, NSString *symbol, UIColor *color, id targ
     _compId = [@"custom:" stringByAppendingString:NSUUID.UUID.UUIDString];
     _nameField.text = TFTL(@"Đội của tôi", @"My comp");
     [_team removeAllObjects];
+    [_augs removeAllObjects];
+    [self refreshAugButton];
     [self reloadTeam];
     [self reloadChamps];
 }
@@ -434,6 +655,10 @@ static UIButton *Pill(NSString *title, NSString *symbol, UIColor *color, id targ
     _nameField.text = c.name;
     [_team removeAllObjects];
     for (TFTMetaUnit *u in c.units) [_team addObject:[TFTMetaUnit unitFromDictionary:[u dictionary]]];
+    [_augs removeAllObjects];
+    for (NSUInteger i = 0; i < c.augments.count; i++)
+        [_augs addObject:@{@"name": c.augments[i], @"key": i < c.augmentKeys.count ? c.augmentKeys[i] : @""}];
+    [self refreshAugButton];
     [self reloadSaved];
     [self reloadTeam];
     [self reloadChamps];
@@ -518,7 +743,7 @@ static UIButton *Pill(NSString *title, NSString *symbol, UIColor *color, id targ
     }];
     if (!sorted.count) {
         UILabel *l = [UILabel new];
-        l.text = TFTL(@"Chưa có danh sách tướng. Mở tab Đội hình để tải meta rồi quay lại.", @"No champion list yet. Open the Comps tab to load meta, then come back.");
+        l.text = TFTL(@"Đang tải danh sách tướng… (cần mạng lần đầu)", @"Loading champions… (needs internet the first time)");
         l.numberOfLines = 0;
         l.font = TFTRoundedFont(13, UIFontWeightRegular);
         l.textColor = UIColor.secondaryLabelColor;
@@ -578,8 +803,10 @@ static UIButton *Pill(NSString *title, NSString *symbol, UIColor *color, id targ
     for (TFTMetaUnit *u in _team) cost += u.cost;
     c.cost = cost;
     c.units = [_team copy];
-    c.augments = @[];
-    c.augmentKeys = @[];
+    NSMutableArray *an = [NSMutableArray array], *ak = [NSMutableArray array];
+    for (NSDictionary *a in _augs) { [an addObject:a[@"name"] ?: @""]; [ak addObject:a[@"key"] ?: @""]; }
+    c.augments = an;
+    c.augmentKeys = ak;
     c.traits = @[];
     return c;
 }
