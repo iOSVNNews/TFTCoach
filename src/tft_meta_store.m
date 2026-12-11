@@ -408,6 +408,7 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
     NSDictionary *_lookup;
     NSDictionary *_augTiers;
     NSArray *_augGlobal;   // [{label, content:[{id}]}] từ augments_tiers
+    NSArray *_lcChamps, *_lcItems;   // danh sách tướng / trang bị từ lolchess.gg (bổ sung cho MetaTFT)
     NSDate *_augTiersFetched;
     NSMutableDictionary<NSString *, TFTCompGuide *> *_guides;
     NSArray<TFTMetaComp *> *_lolchess;
@@ -518,6 +519,25 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
         else if ([low containsString:@"artifact"] || [low containsString:@"ornn"]) [artifact addObject:it];
         else if ([low containsString:@"emblem"]) [emblem addObject:it];
         else if (comp.count == 2) [normal addObject:it];
+    }
+    // Bổ sung từ lolchess.gg (đã chia nhóm sẵn): món nào MetaTFT chưa có thì thêm vào.
+    [self loadLolchessRefsIfNeeded];
+    NSMutableSet *have = [NSMutableSet set];
+    for (NSArray *arr in @[normal, radiant, artifact, emblem]) for (TFTMetaItem *it in arr) [have addObject:it.name.lowercaseString];
+    for (id x in _lcItems) {
+        NSDictionary *d = Dict(x);
+        NSString *name = Str(d[@"name"]);
+        if (name.length < 2 || [d[@"isHidden"] boolValue] || [have containsObject:name.lowercaseString]) continue;
+        NSMutableArray *dest = [d[@"isRadiant"] boolValue] ? radiant : [d[@"isArtifact"] boolValue] ? artifact :
+                               [d[@"isEmblem"] boolValue] ? emblem : [d[@"isNormal"] boolValue] ? normal : nil;
+        if (!dest) continue;
+        TFTMetaItem *it = [TFTMetaItem new];
+        it.key = Str(d[@"key"]);
+        it.name = name;
+        it.imageURL = Str(d[@"imageUrl"]);
+        it.components = @[];
+        [dest addObject:it];
+        [have addObject:name.lowercaseString];
     }
     NSComparator byName = ^NSComparisonResult(TFTMetaItem *a, TFTMetaItem *b) { return [a.name localizedCompare:b.name]; };
     return @{@"normal": [normal sortedArrayUsingComparator:byName], @"radiant": [radiant sortedArrayUsingComparator:byName],
@@ -706,6 +726,13 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
                     if ([Str(Dict(gd)[@"key"]) isEqualToString:@"live"]) patch = Str(Dict(gd)[@"name"]);
                 }
             }
+        }
+        if (champs.count || items.count) {
+            self->_lcChamps = champs.allValues;
+            self->_lcItems = items.allValues;
+            NSDictionary *refs = @{@"c": self->_lcChamps ?: @[], @"i": self->_lcItems ?: @[]};
+            NSData *rd = [NSJSONSerialization dataWithJSONObject:refs options:0 error:nil];
+            [rd writeToURL:[self lolchessRefsURL] atomically:YES];
         }
         NSMutableArray *out = [NSMutableArray array];
         for (id deckObj in decks) {
@@ -1026,7 +1053,41 @@ static BOOL HasTankItem(TFTMetaUnit *u) {
     return NO;
 }
 
+- (NSURL *)lolchessRefsURL {
+    NSURL *dir = [NSFileManager.defaultManager URLsForDirectory:NSCachesDirectory inDomains:NSUserDomainMask].firstObject;
+    return [dir URLByAppendingPathComponent:[NSString stringWithFormat:@"lolchess_refs_%@.json", TFTLangCode()]];
+}
+
+- (void)loadLolchessRefsIfNeeded {
+    if (_lcChamps.count) return;
+    NSData *d = [NSData dataWithContentsOfURL:[self lolchessRefsURL]];
+    NSDictionary *r = d ? Dict([NSJSONSerialization JSONObjectWithData:d options:0 error:nil]) : @{};
+    _lcChamps = Arr(r[@"c"]);
+    _lcItems = Arr(r[@"i"]);
+}
+
+static NSString *LcRole(NSString *r) {
+    NSString *l = r.lowercaseString;
+    return [l containsString:@"tank"] ? @"tank" : ([l containsString:@"assassin"] || [l containsString:@"reaper"]) ? @"assassin" :
+           [l containsString:@"fighter"] ? @"fighter" : @"carry";
+}
+
+// Đồ gợi ý cho tướng (lolchess: recommendItems), so khớp theo tên.
+- (NSArray<NSString *> *)recommendedItemKeysForChampionName:(NSString *)name {
+    [self loadLolchessRefsIfNeeded];
+    for (id x in _lcChamps) {
+        NSDictionary *c = Dict(x);
+        if ([Str(c[@"name"]) caseInsensitiveCompare:name] == NSOrderedSame) {
+            NSMutableArray *out = [NSMutableArray array];
+            for (id k in Arr(c[@"recommendItems"])) [out addObject:Str(k)];
+            return out;
+        }
+    }
+    return @[];
+}
+
 - (void)ensureLookup:(void (^)(void))done {
+    [self loadLolchessRefsIfNeeded];
     if (!_augGlobal) {
         [self getJSON:@"https://api-hc.metatft.com/tft-stat-api/augments_tiers" referer:@"https://www.metatft.com/augments" done:^(id json, NSString *err) {
             NSArray *list = Arr(Dict(Dict(Dict(json)[@"content"])[@"content"])[@"tierList"]);
@@ -1061,6 +1122,7 @@ static BOOL HasTankItem(TFTMetaUnit *u) {
 
 - (NSArray<NSDictionary *> *)allChampions {
     NSMutableArray *out = [NSMutableArray array];
+    NSMutableSet *names = [NSMutableSet set];
     for (id x in Arr(_lookup[@"units"])) {
         NSDictionary *d = Dict(x);
         NSInteger cost = [d[@"cost"] integerValue];
@@ -1069,7 +1131,19 @@ static BOOL HasTankItem(TFTMetaUnit *u) {
         NSString *tags = [[Arr(d[@"roleTags"]) componentsJoinedByString:@" "] stringByAppendingString:Str(d[@"role"])].lowercaseString;
         NSString *role = [tags containsString:@"tank"] ? @"tank" : [tags containsString:@"assassin"] ? @"assassin" :
                          [tags containsString:@"fighter"] ? @"fighter" : @"carry";
-        [out addObject:@{@"name": name, @"key": key, @"cost": @(cost), @"role": role}];
+        [out addObject:@{@"name": name, @"key": key, @"cost": @(cost), @"role": role,
+                         @"image": [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/champions/%@.png", key.lowercaseString]}];
+        [names addObject:name.lowercaseString];
+    }
+    // Bổ sung từ lolchess.gg: tướng MetaTFT chưa có (hoặc khi MetaTFT chưa tải được).
+    [self loadLolchessRefsIfNeeded];
+    for (id x in _lcChamps) {
+        NSDictionary *c = Dict(x);
+        NSString *name = Str(c[@"name"]);
+        NSInteger cost = [[Arr(c[@"cost"]) firstObject] integerValue];
+        if (name.length < 2 || cost < 1 || cost > 5 || [c[@"isHidden"] boolValue] || [names containsObject:name.lowercaseString]) continue;
+        [names addObject:name.lowercaseString];
+        [out addObject:@{@"name": name, @"key": Str(c[@"key"]), @"cost": @(cost), @"role": LcRole(Str(c[@"role"])), @"image": Str(c[@"imageUrl"])}];
     }
     return out;
 }

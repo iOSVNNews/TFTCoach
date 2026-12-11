@@ -720,7 +720,7 @@ static NSInteger TierRank(NSString *t) {
         TFTMetaUnit *u = [TFTMetaUnit new];
         u.key = c[@"key"]; u.name = c[@"name"]; u.cost = [c[@"cost"] integerValue];
         u.star = 2; u.role = c[@"role"] ?: @""; u.unlock = @""; u.items = @[];
-        u.imageURL = [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/champions/%@.png", u.key.lowercaseString];
+        u.imageURL = [c[@"image"] length] ? c[@"image"] : [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/champions/%@.png", u.key.lowercaseString];
         return u;
     }
     return nil;
@@ -730,7 +730,11 @@ static NSInteger TierRank(NSString *t) {
 
 - (TFTMetaItem *)itemForKey:(NSString *)key {
     NSDictionary *cat = [TFTMetaStore.shared itemCatalog];
-    for (NSString *k in cat) for (TFTMetaItem *it in cat[k]) if ([it.key isEqualToString:key]) return it;
+    NSString *bare = [key hasPrefix:@"DA_"] ? [key substringFromIndex:3] : key;
+    for (NSString *k in cat) for (TFTMetaItem *it in cat[k]) {
+        NSString *ik = [it.key hasPrefix:@"DA_"] ? [it.key substringFromIndex:3] : it.key;
+        if ([it.key isEqualToString:key] || [ik caseInsensitiveCompare:bare] == NSOrderedSame) return it;
+    }
     return nil;
 }
 
@@ -767,6 +771,17 @@ static NSInteger TierRank(NSString *t) {
     TFTMetaUnit *u = cell >= 0 ? [_board unitAtCell:cell] : nil;
     if (!u) return;
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:u.name message:TFTL(@"Kéo trang bị từ bảng bên dưới thả lên tướng để lắp đồ.", @"Drag items from below onto the unit to equip.") preferredStyle:UIAlertControllerStyleActionSheet];
+    NSMutableArray<TFTMetaItem *> *rec = [NSMutableArray array];
+    for (NSString *k in [TFTMetaStore.shared recommendedItemKeysForChampionName:u.name]) {
+        TFTMetaItem *it = [self itemForKey:k];
+        if (it && rec.count < 3) [rec addObject:it];
+    }
+    if (rec.count) {
+        NSMutableArray *names = [NSMutableArray array];
+        for (TFTMetaItem *it in rec) [names addObject:it.name];
+        [ac addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:TFTL(@"Lắp đồ gợi ý: %@", @"Equip suggested: %@"), [names componentsJoinedByString:@", "]]
+                                               style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) { u.items = rec; [self reloadTeam]; }]];
+    }
     for (TFTMetaItem *it in u.items) {
         [ac addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:TFTL(@"Gỡ %@", @"Remove %@"), it.name] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
             NSMutableArray *m = [u.items mutableCopy];
@@ -856,7 +871,7 @@ static NSInteger TierRank(NSString *t) {
     CGPoint p = [g locationInView:self.view];
     BOOL items = _paletteSeg.selectedSegmentIndex == 1;
     if (g.state == UIGestureRecognizerStateBegan) {
-        NSString *url = items ? [self itemForKey:t.key].imageURL : [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/champions/%@.png", t.key.lowercaseString];
+        NSString *url = items ? [self itemForKey:t.key].imageURL : [self makeUnit:t.key].imageURL;
         [self beginDragWithImage:url kind:items ? @"item" : @"champ" key:t.key unit:nil at:p];
     } else if (!_dragView) {
         return;
@@ -916,7 +931,7 @@ static NSInteger TierRank(NSString *t) {
         for (NSDictionary *c in sorted) {
             if (cost > 0 && [c[@"cost"] integerValue] != cost) continue;
             if (q.length && ![[c[@"name"] lowercaseString] containsString:q]) continue;
-            NSString *url = [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/champions/%@.png", [c[@"key"] lowercaseString]];
+            NSString *url = [c[@"image"] length] ? c[@"image"] : [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/champions/%@.png", [c[@"key"] lowercaseString]];
             TFTPickTile *t = [[TFTPickTile alloc] initWithURL:url title:c[@"name"] border:TFTCostColor([c[@"cost"] integerValue]) side:56];
             t.key = c[@"key"];
             t.picked = [self teamUnit:c[@"key"]] != nil;

@@ -105,6 +105,8 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 - (NSDictionary<NSString *, NSArray<TFTMetaItem *> *> *)itemCatalog;
 // Tải bảng tướng / trang bị / lõi (và bậc lõi) nếu chưa có. done gọi trên main thread.
 - (void)ensureLookup:(void (^)(void))done;
+// Đồ gợi ý cho tướng (từ lolchess.gg), dạng mã trang bị.
+- (NSArray<NSString *> *)recommendedItemKeysForChampionName:(NSString *)name;
 // Đội tự build (lưu trong máy).
 - (NSArray<TFTMetaComp *> *)customComps;
 - (void)saveCustomComp:(TFTMetaComp *)comp;
