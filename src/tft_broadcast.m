@@ -50,7 +50,7 @@ static const uint16_t kTFTLinkPort = 47823;
 - (void)processSampleBuffer:(CMSampleBufferRef)sampleBuffer withType:(RPSampleBufferType)sampleBufferType {
     if (sampleBufferType != RPSampleBufferTypeVideo) return;
     CFAbsoluteTime now = CFAbsoluteTimeGetCurrent();
-    if (_busy || now - _last < 1.0) return;   // ~1 lần/giây, tiết kiệm pin và bộ nhớ (giới hạn 50MB)
+    if (_busy || now - _last < 0.5) return;   // ~2 lần/giây (iOS vẫn giới hạn extension ~50MB RAM, nên ảnh được cắt nhỏ từng vùng)
     CVPixelBufferRef px = CMSampleBufferGetImageBuffer(sampleBuffer);
     if (!px) return;
     _last = now;
@@ -139,11 +139,12 @@ static NSInteger NumberIn(NSString *s) {
     CGRect shopROI  = CGRectMake(0.34, 0.60, 0.66, 0.24);   // 5 thẻ shop (tên tướng) ở phía trên
     CGRect levelROI = CGRectMake(0.00, 0.00, 0.22, 0.26);   // "Mua XP", ô cấp, "0/2"
     CGRect goldROI  = CGRectMake(0.80, 0.00, 0.20, 0.40);   // nút vàng góc dưới phải, "Đổi lại"
-    NSArray *roundObs = OCR(img, ctx, roundROI, 1000);
-    NSArray *levelObs = OCR(img, ctx, levelROI, 700);
-    NSArray *goldObs  = OCR(img, ctx, goldROI, 700);
-    NSArray *shopObs  = (_frame % 2 == 0) ? OCR(img, ctx, shopROI, 1300) : @[];
-    NSArray *midObs   = (_frame % 2 == 1) ? OCR(img, ctx, CGRectMake(0.2, 0.25, 0.6, 0.45), 1000) : @[];
+    NSArray *roundObs, *levelObs, *goldObs, *shopObs, *midObs;
+    @autoreleasepool { roundObs = OCR(img, ctx, roundROI, 1300); }
+    @autoreleasepool { levelObs = OCR(img, ctx, levelROI, 900); }
+    @autoreleasepool { goldObs  = OCR(img, ctx, goldROI, 900); }
+    @autoreleasepool { shopObs  = OCR(img, ctx, shopROI, 1600); }
+    @autoreleasepool { midObs   = OCR(img, ctx, CGRectMake(0.2, 0.25, 0.6, 0.45), 1200); }
     _frame++;
     if (_rotated && roundObs.count + levelObs.count + goldObs.count == 0 && (_frame % 3 == 0)) _rotateLeft = !_rotateLeft;   // sai chiều → đổi
 
