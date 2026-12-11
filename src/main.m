@@ -323,6 +323,9 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     CFAbsoluteTime _augOfferAt;
     CFAbsoluteTime _lastHUDRefresh;
     NSInteger _shopMiss;
+    NSInteger _xpCur, _xpNeed;
+    NSString *_hudKey;
+    NSDictionary *_hudCache;
     NSUInteger _urlIndex;       // nguồn tải model đang thử
     NSString *_lastDownloadError;
     UIButton *_importButton;
@@ -1440,6 +1443,7 @@ static bool OnPiece(const char *utf8, void *user) {
     NSString *r = [st[@"round"] isKindOfClass:NSString.class] ? st[@"round"] : nil;
     NSInteger g = st[@"gold"] ? [st[@"gold"] integerValue] : -1;
     NSInteger l = st[@"level"] ? [st[@"level"] integerValue] : -1;
+    if (st[@"xpNeed"]) { _xpCur = [st[@"xp"] integerValue]; _xpNeed = [st[@"xpNeed"] integerValue]; }
     // Trận mới: đang tải vào trận / vừa tìm thấy trận, hoặc vòng quay về 1-x.
     NSString *phase = st[@"phase"];
     BOOL starting = [phase isEqualToString:@"loading"] || [phase isEqualToString:@"found"];
@@ -1491,7 +1495,7 @@ static bool OnPiece(const char *utf8, void *user) {
     CFAbsoluteTime tnow = CFAbsoluteTimeGetCurrent();
     // Làm mới HUD khi có thay đổi, và trong trận ít nhất mỗi 1.5 giây (hạng, máu, thẻ lõi, đối thủ).
     if (changedPanel) _lastHUDRefresh = tnow;
-    else if (nowIn != _wasInMatch || [st[@"changed"] boolValue] || (nowIn && tnow - _lastHUDRefresh > 1.5)) { _lastHUDRefresh = tnow; [self refreshHUDFromState]; }
+    else if (nowIn != _wasInMatch || [st[@"changed"] boolValue] || (nowIn && tnow - _lastHUDRefresh > 2.5)) { _lastHUDRefresh = tnow; [self refreshHUDFromState]; }
     _wasInMatch = nowIn;
     // Vừa bắt đầu Live trong app → tự bật HUD nổi để khi sang game vẫn thấy hướng dẫn.
     if (!_pip.isActive && !_autoPiPTried && UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
@@ -1947,10 +1951,72 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
     if (shopLine) [shortAdv insertObject:shopLine atIndex:0];
     if (inc) m.footer = m.footer.length ? [NSString stringWithFormat:@"%@\n%@", inc, m.footer] : inc;
     if (!_selectedComp) m.alert = TFTL(@"Chưa chọn đội — mở app chọn đội meta", @"No comp yet — open the app to pick one");
-    // Chỉ giữ 1 mốc kế tiếp + 1 gợi ý mua/bán cho đỡ rối.
-    if (shortAdv.count > 3) [shortAdv removeObjectsInRange:NSMakeRange(3, shortAdv.count - 3)];
+    NSUInteger events = (shopLine ? 1 : 0) + ((_augOffer.count && CFAbsoluteTimeGetCurrent() - _augOfferAt < 25) ? 1 : 0);
+    NSString *lvl = [self levelUpLine:m.level round:m.round gold:m.gold];
+    if (lvl) [shortAdv insertObject:lvl atIndex:MIN(events, shortAdv.count)];
+    NSString *pos = [self positioningLine:m.level];
+    if (pos) [shortAdv insertObject:pos atIndex:MIN(events + (lvl ? 1 : 0), shortAdv.count)];
+    if (shortAdv.count > 4) [shortAdv removeObjectsInRange:NSMakeRange(4, shortAdv.count - 4)];
     m.metaLine = [shortAdv componentsJoinedByString:@"\n"];   // mỗi gợi ý 1 dòng, hiện đủ chữ
+
+    // Giữ ổn định: chỉ đổi lời khuyên khi tình huống đổi (vòng, cấp, mốc 10 vàng, shop, lõi, hạng, câu AI).
+    NSString *key = [NSString stringWithFormat:@"%@|%ld|%ld|%@|%d|%ld|%@|%lu|%@",
+                     m.round, (long)m.level, (long)(m.gold / 10), [_liveShop componentsJoinedByString:@","],
+                     (_augOffer.count && CFAbsoluteTimeGetCurrent() - _augOfferAt < 25), (long)m.place,
+                     _selectedComp.compId, (unsigned long)m.decision.hash, _autoAIRunning ? @"ai" : @""];
+    if ([key isEqualToString:_hudKey] && _hudCache) {
+        m.alert = _hudCache[@"a"]; m.alertColor = _hudCache[@"c"]; m.metaLine = _hudCache[@"m"]; m.footer = _hudCache[@"f"];
+    } else {
+        _hudKey = key;
+        _hudCache = @{@"a": m.alert ?: @"", @"c": m.alertColor ?: UIColor.whiteColor, @"m": m.metaLine ?: @"", @"f": m.footer ?: @""};
+    }
     return m;
+}
+
+static NSInteger RoundValue(NSString *r) {
+    NSArray *p = [r componentsSeparatedByString:@"-"];
+    return p.count == 2 ? [p[0] integerValue] * 10 + [p[1] integerValue] : 0;
+}
+
+// Nên lên cấp không: so cấp hiện tại với mốc lên cấp của đội (hoặc mốc chuẩn), tính XP và vàng cần.
+- (NSString *)levelUpLine:(NSInteger)level round:(NSString *)round gold:(NSInteger)gold {
+    if (level <= 0 || !round.length || level >= 10) return nil;
+    NSDictionary *std = @{@4: @"2-1", @5: @"2-5", @6: @"3-2", @7: @"4-1", @8: @"4-2", @9: @"5-2", @10: @"6-1"};
+    NSMutableDictionary *timing = [std mutableCopy];
+    for (NSNumber *L in _guide.timing) if ([_guide.timing[L] length]) timing[L] = _guide.timing[L];
+    NSInteger now = RoundValue(round), target = level;
+    for (NSInteger L = level + 1; L <= 10; L++) { NSString *t = timing[@(L)]; if (t && RoundValue(t) <= now) target = L; }
+    NSInteger next = level + 1;
+    NSString *nextAt = timing[@(next)];
+    NSInteger rem = _xpNeed > 0 ? MAX(0, _xpNeed - _xpCur) : -1;
+    NSInteger buys = rem >= 0 ? (rem + 3) / 4 : -1, cost = buys * 4;
+    BOOL rollLevel = _guide.rollLevel && level == _guide.rollLevel;
+    if (target > level) {
+        if (rem >= 0 && gold >= cost) return [NSString stringWithFormat:TFTL(@"⬆️ Lên Lv%ld ngay: mua XP %ld lần (%ld vàng)", @"⬆️ Level to %ld now: buy XP %ld× (%ld gold)"), (long)next, (long)buys, (long)cost];
+        if (rem >= 0) return [NSString stringWithFormat:TFTL(@"⬆️ Cần lên Lv%ld (thiếu %ld XP = %ld vàng)", @"⬆️ Need Lv%ld (%ld XP = %ld gold short)"), (long)next, (long)rem, (long)cost];
+        return [NSString stringWithFormat:TFTL(@"⬆️ Đã tới mốc lên Lv%ld", @"⬆️ Time to hit Lv%ld"), (long)next];
+    }
+    if (rollLevel) return [NSString stringWithFormat:TFTL(@"🎯 Lv%ld là cấp roll của đội: giữ cấp, roll tìm 2 sao", @"🎯 Lv%ld is the roll level: hold and roll for 2★"), (long)level];
+    if (nextAt) return [NSString stringWithFormat:TFTL(@"⏱ Giữ Lv%ld · lên Lv%ld ở vòng %@%@", @"⏱ Stay Lv%ld · Lv%ld at %@%@"), (long)level, (long)next, nextAt,
+                        rem >= 0 ? [NSString stringWithFormat:TFTL(@" (còn %ld XP)", @" (%ld XP left)"), (long)rem] : @""];
+    return nil;
+}
+
+// Gợi ý xếp đội: ai đứng hàng đầu, ai hàng sau (theo đội ở cấp hiện tại).
+- (NSString *)positioningLine:(NSInteger)level {
+    NSArray<TFTMetaUnit *> *board = level > 0 ? [_guide boardForLevel:level] : nil;
+    if (!board.count) board = _selectedComp.units;
+    if (!board.count) return nil;
+    NSMutableArray *front = [NSMutableArray array], *back = [NSMutableArray array];
+    for (TFTMetaUnit *u in board) {
+        if (u.pos >= 0 && u.pos <= 13) [front addObject:u.name];
+        else if (u.pos >= 14) [back addObject:u.name];
+    }
+    if (!front.count && !back.count) return nil;
+    NSMutableArray *p = [NSMutableArray array];
+    if (front.count) [p addObject:[NSString stringWithFormat:TFTL(@"trước: %@", @"front: %@"), [front componentsJoinedByString:@", "]]];
+    if (back.count) [p addObject:[NSString stringWithFormat:TFTL(@"sau: %@", @"back: %@"), [back componentsJoinedByString:@", "]]];
+    return [NSString stringWithFormat:TFTL(@"📌 Xếp %@", @"📌 Position %@"), [p componentsJoinedByString:@" · "]];
 }
 
 // Màn hình đang hiển thị trên cùng (kể cả khi tab này chưa mở).

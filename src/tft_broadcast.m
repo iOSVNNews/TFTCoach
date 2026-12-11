@@ -36,6 +36,7 @@ static const uint16_t kTFTLinkPort = 47823;
     BOOL _flip;                 // hình bị ngược 180° → lật lại
     int _miss;                  // số khung liên tiếp không đọc được gì trong trận
     NSArray *_listTexts, *_midTexts;
+    NSInteger _xpCur, _xpNeed;
     NSArray *_lastShop;
     NSInteger _placement;                   // hạng cuối trận (0 = chưa có)
 }
@@ -149,12 +150,18 @@ static NSInteger NumberIn(NSString *s) {
     @autoreleasepool { roundObs = OCR(img, ctx, roundROI, 1300); }
     @autoreleasepool { levelObs = OCR(img, ctx, levelROI, 900); }
     @autoreleasepool { goldObs  = OCR(img, ctx, goldROI, 900); }
-    @autoreleasepool { shopObs  = OCR(img, ctx, shopROI, 1600); }
+    // Vòng / cấp / vàng: mọi lần. Shop và giữa màn hình + danh sách: xen kẽ để mỗi lần đọc nhanh hơn.
+    BOOL even = (_frame % 2 == 0);
+    shopObs = @[];
+    if (even) { @autoreleasepool { shopObs = OCR(img, ctx, shopROI, 1500); } }
     CGRect midROI  = CGRectMake(0.06, 0.18, 0.88, 0.64);    // giữa: tên người chơi, thẻ lõi, Thắng/Thua
     CGRect listROI = CGRectMake(0.80, 0.22, 0.20, 0.72);    // danh sách người chơi + máu bên phải
     NSArray *listObs;
-    @autoreleasepool { midObs   = OCR(img, ctx, midROI, 1500); }
-    @autoreleasepool { listObs  = OCR(img, ctx, listROI, 700); }
+    midObs = @[]; listObs = @[];
+    if (!even) {
+        @autoreleasepool { midObs   = OCR(img, ctx, midROI, 1400); }
+        @autoreleasepool { listObs  = OCR(img, ctx, listROI, 700); }
+    }
     NSMutableArray *lt = [NSMutableArray array], *mt = [NSMutableArray array];
     for (VNRecognizedTextObservation *ob in listObs) {
         VNRecognizedText *t = [ob topCandidates:1].firstObject;
@@ -188,8 +195,22 @@ static NSInteger NumberIn(NSString *s) {
     }
 
     // Cấp: số đứng riêng trong ô tròn cạnh nút "Mua XP" (không lấy giá XP, không lấy "0/2").
-    NSInteger level = -1;
+    NSInteger level = -1; float levelConf = 0;
+    NSRegularExpression *xpRe = [NSRegularExpression regularExpressionWithPattern:@"(\\d{1,2})\\s*/\\s*(\\d{1,2})" options:0 error:nil];
+    NSDictionary *xpToLevel = @{@2: @2, @6: @3, @10: @4, @20: @5, @36: @6, @48: @7, @72: @8, @76: @8, @80: @8, @84: @9};
     for (VNRecognizedTextObservation *ob in levelObs) {
+        VNRecognizedText *t = [ob topCandidates:1].firstObject;
+        if (!t) continue;
+        NSTextCheckingResult *xm = [xpRe firstMatchInString:t.string options:0 range:NSMakeRange(0, t.string.length)];
+        if (xm) {   // "2/6" → XP cần để lên cấp kế tiếp cho biết cấp hiện tại
+            NSInteger cur = [[t.string substringWithRange:[xm rangeAtIndex:1]] integerValue];
+            NSInteger need = [[t.string substringWithRange:[xm rangeAtIndex:2]] integerValue];
+            NSNumber *L = xpToLevel[@(need)];
+            if (L && cur <= need) { level = L.integerValue; levelConf = t.confidence; _xpCur = cur; _xpNeed = need; }
+        }
+    }
+    for (VNRecognizedTextObservation *ob in levelObs) {
+        if (level > 0) break;
         VNRecognizedText *t = [ob topCandidates:1].firstObject;
         if (!t) continue;
         [seen addObject:t.string];
@@ -203,7 +224,7 @@ static NSInteger NumberIn(NSString *s) {
     }
 
     // Vàng: số to nhất ở nút tròn góc dưới phải (bỏ dòng "Đổi lại 2").
-    NSInteger gold = -1; CGFloat goldH = 0;
+    NSInteger gold = -1; CGFloat goldH = 0; float goldConf = 0;
     for (VNRecognizedTextObservation *ob in goldObs) {
         VNRecognizedText *t = [ob topCandidates:1].firstObject;
         if (!t) continue;
@@ -212,7 +233,7 @@ static NSInteger NumberIn(NSString *s) {
         if (c.y > 0.22) continue;   // phía trên là nút Đổi lại
         NSInteger n = NumberIn(t.string);
         CGFloat hgt = ob.boundingBox.size.height * goldROI.size.height;
-        if (n >= 0 && n <= 300 && hgt > goldH) { goldH = hgt; gold = n; }
+        if (n >= 0 && n <= 300 && hgt > goldH) { goldH = hgt; gold = n; goldConf = t.confidence; }
     }
 
     // Shop: chữ trên các thẻ (app dò tên tướng). Chỉ hàng tên ở đáy thẻ.
@@ -224,7 +245,7 @@ static NSInteger NumberIn(NSString *s) {
         CGPoint c = Center(ob, shopROI);
         if (bottomTexts.count < 40) [bottomTexts addObject:@[t.string, @(c.x), @(c.y)]];
     }
-    if (shopObs.count == 0 && _lastShop) bottomTexts = [_lastShop mutableCopy];   // khung không đọc shop: gửi lại lần trước
+    if (!even && _lastShop) bottomTexts = [_lastShop mutableCopy];   // khung không đọc shop: gửi lại lần trước
     else _lastShop = bottomTexts;
     VNRecognizeTextRequest *mid = nil;   // giữ tên biến cũ cho đoạn dưới
     (void)mid;
@@ -240,8 +261,8 @@ static NSInteger NumberIn(NSString *s) {
     BOOL inGame = round != nil || marker || (CFAbsoluteTimeGetCurrent() - _roundSeenAt < 20 && _roundSeenAt > 0);
     // Không đọc được gì ở các ô quen thuộc nhiều khung liền → có thể hình bị ngược, thử lật.
     if (!round && !marker && gold < 0) { if (++_miss >= 6) { _flip = !_flip; _miss = 0; } } else _miss = 0;
-    _listTexts = inGame ? lt : @[];
-    _midTexts = inGame ? mt : @[];
+    if (!even) { _listTexts = inGame ? lt : @[]; _midTexts = inGame ? mt : @[]; }
+    if (!inGame) { _listTexts = @[]; _midTexts = @[]; }
     if (!inGame) { gold = -1; level = -1; [bottomTexts removeAllObjects]; _lastShop = @[]; }
     // Chỉ chấp nhận khi đọc giống nhau 2 lần liên tiếp để tránh nhiễu.
     BOOL changed = NO;
@@ -249,12 +270,15 @@ static NSInteger NumberIn(NSString *s) {
         if ([round isEqualToString:_candRound]) { if (++_roundHits >= 2 && ![round isEqualToString:_round]) { _round = round; changed = YES; } }
         else { _candRound = round; _roundHits = 1; }
     }
+    // Đọc rõ (độ tin cậy cao) thì nhận ngay; không rõ thì chờ đọc giống nhau 2 lần.
     if (gold >= 0) {
-        if (gold == _candGold) { if (++_goldHits >= 2 && gold != _gold) { _gold = gold; changed = YES; } }
+        if (goldConf >= 0.8 && gold != _gold) { _gold = gold; _candGold = gold; _goldHits = 2; changed = YES; }
+        else if (gold == _candGold) { if (++_goldHits >= 2 && gold != _gold) { _gold = gold; changed = YES; } }
         else { _candGold = gold; _goldHits = 1; }
     }
     if (level > 0) {
-        if (level == _candLevel) { if (++_levelHits >= 2 && level != _level) { _level = level; changed = YES; } }
+        if (levelConf >= 0.8 && level != _level) { _level = level; _candLevel = level; _levelHits = 2; changed = YES; }
+        else if (level == _candLevel) { if (++_levelHits >= 2 && level != _level) { _level = level; changed = YES; } }
         else { _candLevel = level; _levelHits = 1; }
     }
     // Thắng / thua / hạng: chỉ nhận khi cả dòng chữ đúng là từ đó (tránh nhầm với chữ khác).
@@ -316,6 +340,7 @@ static NSInteger NumberIn(NSString *s) {
     if (_round) msg[@"round"] = _round;
     if (_gold >= 0) msg[@"gold"] = @(_gold);
     if (_level > 0) msg[@"level"] = @(_level);
+    if (_xpNeed > 0) { msg[@"xp"] = @(_xpCur); msg[@"xpNeed"] = @(_xpNeed); }
     if (_result && _resultRound) { msg[@"result"] = _result; msg[@"resultRound"] = _resultRound; }
     if (_placement > 0) msg[@"placement"] = @(_placement);
     msg[@"bottom"] = bottomTexts;
