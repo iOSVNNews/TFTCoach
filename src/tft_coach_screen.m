@@ -800,8 +800,41 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     TFTCompCardView *card = [TFTCompCardView new];
     card.compact = YES;
     card.fontSize = _fs;
+    card.maxTileSide = 58;
     [card showComp:_comp];
     [_stack addArrangedSubview:card];
+
+    // Mẹo theo giai đoạn (TFT Academy)
+    if (_comp.tips.count) {
+        [_stack addArrangedSubview:[self section:TFTL(@"Mẹo từng giai đoạn", @"Stage tips") icon:@"sparkles" color:[UIColor colorWithRed:0.55 green:0.75 blue:1 alpha:1]]];
+        for (NSString *t in _comp.tips) {
+            NSRange c = [t rangeOfString:@": "];
+            UIView *box = [UIView new];
+            box.backgroundColor = [UIColor colorWithRed:0.12 green:0.13 blue:0.18 alpha:1];
+            box.layer.cornerRadius = 14;
+            box.layer.cornerCurve = kCACornerCurveContinuous;
+            UILabel *head = [self label:MAX(15, _fs - 2) weight:UIFontWeightHeavy color:[UIColor colorWithRed:0.55 green:0.75 blue:1 alpha:1]];
+            NSString *stage = c.location != NSNotFound ? [t substringToIndex:c.location] : @"";
+            head.text = [[stage stringByReplacingOccurrencesOfString:@"Stage" withString:TFTL(@"Giai đoạn", @"Stage")] stringByReplacingOccurrencesOfString:@"Augments" withString:TFTL(@"Lõi", @"Augments")];
+            UILabel *body = [self label:MAX(15, _fs - 3) weight:UIFontWeightRegular color:UIColor.labelColor];
+            body.text = c.location != NSNotFound ? [t substringFromIndex:NSMaxRange(c)] : t;
+            UIStackView *v = [[UIStackView alloc] initWithArrangedSubviews:@[head, body]];
+            v.axis = UILayoutConstraintAxisVertical;
+            v.spacing = 4;
+            v.translatesAutoresizingMaskIntoConstraints = NO;
+            [box addSubview:v];
+            [NSLayoutConstraint activateConstraints:@[
+                [v.leadingAnchor constraintEqualToAnchor:box.leadingAnchor constant:14],
+                [v.trailingAnchor constraintEqualToAnchor:box.trailingAnchor constant:-14],
+                [v.topAnchor constraintEqualToAnchor:box.topAnchor constant:12],
+                [v.bottomAnchor constraintEqualToAnchor:box.bottomAnchor constant:-12],
+            ]];
+            [_stack addArrangedSubview:box];
+        }
+        UILabel *src = [self label:12 weight:UIFontWeightRegular color:UIColor.tertiaryLabelColor];
+        src.text = TFTL(@"Nguồn: tftacademy.com (tiếng Anh). AI trong trận sẽ hướng dẫn bằng tiếng Việt theo các mẹo này.", @"Source: tftacademy.com.");
+        [_stack addArrangedSubview:src];
+    }
 
     // Theo cấp
     [_stack addArrangedSubview:[self section:TFTL(@"Đội hình theo cấp", @"Board by level") icon:@"square.grid.3x3.fill" color:[UIColor colorWithRed:1 green:0.8 blue:0.35 alpha:1]]];
@@ -841,6 +874,8 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     [_stack addArrangedSubview:_aiButton];
     _aiText = [self label:MAX(14, _fs - 3) weight:UIFontWeightMedium color:UIColor.systemBlueColor];
     [_stack addArrangedSubview:_aiText];
+    _aiButton.hidden = YES;   // AI chạy tự động trong trận, không cần nút hỏi
+    _aiText.hidden = YES;
 
     _unlockTitle = [self section:TFTL(@"Mở khoá tướng", @"Champion unlocks") icon:@"lock.open.fill" color:[UIColor colorWithRed:0.4 green:0.9 blue:0.6 alpha:1]];
     [_stack addArrangedSubview:_unlockTitle];

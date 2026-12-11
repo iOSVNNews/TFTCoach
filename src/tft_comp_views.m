@@ -657,11 +657,35 @@ static NSArray *StyleColors(NSString *style) {
 
 #pragma mark - Comp card (kiểu lolchess)
 
+// Nhãn bo tròn có khoảng đệm (chip).
+@interface TFTChipLabel : UILabel
+@end
+@implementation TFTChipLabel
+- (CGSize)intrinsicContentSize { CGSize s = [super intrinsicContentSize]; return CGSizeMake(s.width + 16, s.height + 8); }
+- (void)drawTextInRect:(CGRect)r { [super drawTextInRect:UIEdgeInsetsInsetRect(r, UIEdgeInsetsMake(4, 8, 4, 8))]; }
+@end
+
+static TFTChipLabel *Chip(NSString *text, UIColor *fg, UIColor *bg, CGFloat fs) {
+    TFTChipLabel *l = [TFTChipLabel new];
+    l.text = text;
+    l.font = TFTRoundedFont(fs, UIFontWeightBold);
+    l.textColor = fg;
+    l.backgroundColor = bg;
+    l.layer.cornerRadius = 9;
+    l.layer.cornerCurve = kCACornerCurveContinuous;
+    l.clipsToBounds = YES;
+    [l setContentCompressionResistancePriority:UILayoutPriorityDefaultLow forAxis:UILayoutConstraintAxisHorizontal];
+    return l;
+}
+
+// Thẻ đội gọn, dễ nhìn: ô bậc lớn bên trái, tên to, các chip (kiểu chơi, độ khó, số liệu, nguồn), tộc hệ, hàng tướng lớn.
 @implementation TFTCompCardView {
-    UIView *_accent;
+    CAGradientLayer *_glow;
+    UIView *_tierTile;
+    CAGradientLayer *_tierGrad;
     UILabel *_tierBadge;
     UILabel *_title;
-    UILabel *_subtitle;
+    UIStackView *_chips;
     UIStackView *_traitsRow;
     UIView *_unitsBox;
     UILabel *_detail;
@@ -673,34 +697,44 @@ static NSArray *StyleColors(NSString *style) {
 - (instancetype)initWithFrame:(CGRect)frame {
     if ((self = [super initWithFrame:frame])) {
         _fontSize = 16;
-        _maxTileSide = 44;
-        self.backgroundColor = [UIColor colorWithRed:0.11 green:0.11 blue:0.15 alpha:1];
-        self.layer.cornerRadius = 14;
+        _maxTileSide = 50;
+        self.backgroundColor = [UIColor colorWithRed:0.10 green:0.105 blue:0.14 alpha:1];
+        self.layer.cornerRadius = 18;
         self.layer.cornerCurve = kCACornerCurveContinuous;
+        self.layer.borderWidth = 1;
+        self.layer.borderColor = [UIColor colorWithWhite:1 alpha:0.07].CGColor;
         self.clipsToBounds = YES;
 
-        _accent = [UIView new];
-        _accent.translatesAutoresizingMaskIntoConstraints = NO;
+        _glow = [CAGradientLayer layer];
+        _glow.startPoint = CGPointMake(0, 0);
+        _glow.endPoint = CGPointMake(1, 0.8);
+        [self.layer addSublayer:_glow];
 
+        _tierTile = [UIView new];
+        _tierTile.layer.cornerRadius = 13;
+        _tierTile.layer.cornerCurve = kCACornerCurveContinuous;
+        _tierTile.clipsToBounds = YES;
+        _tierTile.translatesAutoresizingMaskIntoConstraints = NO;
+        _tierGrad = [CAGradientLayer layer];
+        _tierGrad.frame = CGRectMake(0, 0, 48, 48);
+        _tierGrad.startPoint = CGPointMake(0, 0);
+        _tierGrad.endPoint = CGPointMake(1, 1);
+        [_tierTile.layer addSublayer:_tierGrad];
         _tierBadge = [UILabel new];
         _tierBadge.textAlignment = NSTextAlignmentCenter;
-        _tierBadge.textColor = [UIColor colorWithRed:0.08 green:0.08 blue:0.1 alpha:1];
-        _tierBadge.layer.cornerRadius = 5;
-        _tierBadge.clipsToBounds = YES;
+        _tierBadge.textColor = [UIColor colorWithRed:0.07 green:0.07 blue:0.09 alpha:1];
         _tierBadge.translatesAutoresizingMaskIntoConstraints = NO;
+        [_tierTile addSubview:_tierBadge];
 
         _title = [UILabel new];
-        _title.numberOfLines = 1;
-        _title.adjustsFontSizeToFitWidth = YES;
-        _title.minimumScaleFactor = 0.75;
+        _title.numberOfLines = 2;
+        _title.textColor = UIColor.whiteColor;
         _title.translatesAutoresizingMaskIntoConstraints = NO;
 
-        _subtitle = [UILabel new];
-        _subtitle.numberOfLines = 1;
-        _subtitle.adjustsFontSizeToFitWidth = YES;
-        _subtitle.minimumScaleFactor = 0.8;
-        _subtitle.textColor = [UIColor colorWithWhite:0.6 alpha:1];
-        _subtitle.translatesAutoresizingMaskIntoConstraints = NO;
+        _chips = [UIStackView new];
+        _chips.spacing = 6;
+        _chips.alignment = UIStackViewAlignmentCenter;
+        _chips.translatesAutoresizingMaskIntoConstraints = NO;
 
         _traitsRow = [UIStackView new];
         _traitsRow.spacing = 4;
@@ -712,39 +746,41 @@ static NSArray *StyleColors(NSString *style) {
 
         _detail = [UILabel new];
         _detail.numberOfLines = 0;
-        _detail.textColor = [UIColor colorWithWhite:0.7 alpha:1];
+        _detail.textColor = [UIColor colorWithWhite:0.72 alpha:1];
         _detail.translatesAutoresizingMaskIntoConstraints = NO;
 
-        for (UIView *v in @[_accent, _tierBadge, _title, _subtitle, _traitsRow, _unitsBox, _detail]) [self addSubview:v];
+        for (UIView *v in @[_tierTile, _title, _chips, _traitsRow, _unitsBox, _detail]) [self addSubview:v];
         _unitsHeight = [_unitsBox.heightAnchor constraintEqualToConstant:10];
-        CGFloat L = 16;
+        CGFloat L = 14;
         [NSLayoutConstraint activateConstraints:@[
-            [_accent.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
-            [_accent.topAnchor constraintEqualToAnchor:self.topAnchor],
-            [_accent.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
-            [_accent.widthAnchor constraintEqualToConstant:4],
-            [_tierBadge.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:L],
-            [_tierBadge.centerYAnchor constraintEqualToAnchor:_title.centerYAnchor],
-            [_tierBadge.widthAnchor constraintEqualToConstant:20],
-            [_tierBadge.heightAnchor constraintEqualToConstant:20],
-            [_title.leadingAnchor constraintEqualToAnchor:_tierBadge.trailingAnchor constant:8],
-            [_title.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-12],
-            [_title.topAnchor constraintEqualToAnchor:self.topAnchor constant:12],
-            [_subtitle.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:L],
-            [_subtitle.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-12],
-            [_subtitle.topAnchor constraintEqualToAnchor:_title.bottomAnchor constant:3],
+            [_tierTile.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:L],
+            [_tierTile.topAnchor constraintEqualToAnchor:self.topAnchor constant:14],
+            [_tierTile.widthAnchor constraintEqualToConstant:48],
+            [_tierTile.heightAnchor constraintEqualToConstant:48],
+            [_tierBadge.centerXAnchor constraintEqualToAnchor:_tierTile.centerXAnchor],
+            [_tierBadge.centerYAnchor constraintEqualToAnchor:_tierTile.centerYAnchor],
+            [_title.leadingAnchor constraintEqualToAnchor:_tierTile.trailingAnchor constant:12],
+            [_title.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-14],
+            [_title.topAnchor constraintEqualToAnchor:self.topAnchor constant:13],
+            [_chips.leadingAnchor constraintEqualToAnchor:_title.leadingAnchor],
+            [_chips.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-14],
+            [_chips.topAnchor constraintEqualToAnchor:_title.bottomAnchor constant:6],
             [_traitsRow.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:L],
-            [_traitsRow.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-12],
-            [_traitsRow.topAnchor constraintEqualToAnchor:_subtitle.bottomAnchor constant:8],
-            [_unitsBox.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:L - 4],
-            [_unitsBox.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-10],
-            [_unitsBox.topAnchor constraintEqualToAnchor:_traitsRow.bottomAnchor constant:8],
+            [_traitsRow.trailingAnchor constraintLessThanOrEqualToAnchor:self.trailingAnchor constant:-14],
+            [_traitsRow.topAnchor constraintGreaterThanOrEqualToAnchor:_tierTile.bottomAnchor constant:12],
+            [_traitsRow.topAnchor constraintGreaterThanOrEqualToAnchor:_chips.bottomAnchor constant:12],
+            [_unitsBox.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:L - 2],
+            [_unitsBox.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-12],
+            [_unitsBox.topAnchor constraintEqualToAnchor:_traitsRow.bottomAnchor constant:10],
             _unitsHeight,
             [_detail.leadingAnchor constraintEqualToAnchor:self.leadingAnchor constant:L],
-            [_detail.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-12],
+            [_detail.trailingAnchor constraintEqualToAnchor:self.trailingAnchor constant:-14],
             [_detail.topAnchor constraintEqualToAnchor:_unitsBox.bottomAnchor constant:6],
-            [_detail.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-10],
+            [_detail.bottomAnchor constraintEqualToAnchor:self.bottomAnchor constant:-12],
         ]];
+        NSLayoutConstraint *tight = [_traitsRow.topAnchor constraintEqualToAnchor:_tierTile.bottomAnchor constant:12];
+        tight.priority = UILayoutPriorityDefaultLow;
+        tight.active = YES;
         [self applyFonts];
     }
     return self;
@@ -754,59 +790,83 @@ static NSArray *StyleColors(NSString *style) {
 - (void)setMaxTileSide:(CGFloat)m { _maxTileSide = m; _laidOutWidth = 0; [self setNeedsLayout]; }
 
 - (void)applyFonts {
-    _title.font = TFTRoundedFont(MIN(_fontSize, 17), UIFontWeightBold);
-    _tierBadge.font = TFTRoundedFont(13, UIFontWeightHeavy);
-    _subtitle.font = TFTRoundedFont(12, UIFontWeightMedium);
-    _detail.font = TFTRoundedFont(13, UIFontWeightRegular);
+    _title.font = TFTRoundedFont(MAX(18, MIN(_fontSize + 2, 21)), UIFontWeightHeavy);
+    _tierBadge.font = TFTRoundedFont(27, UIFontWeightBlack);
+    _detail.font = TFTRoundedFont(14, UIFontWeightRegular);
+}
+
+- (void)setTierColor:(UIColor *)tc {
+    CGFloat h, sa, b, a;
+    [tc getHue:&h saturation:&sa brightness:&b alpha:&a];
+    _tierGrad.colors = @[(id)[UIColor colorWithHue:h saturation:sa * 0.8 brightness:MIN(1, b + 0.12) alpha:1].CGColor,
+                         (id)[UIColor colorWithHue:h saturation:sa brightness:b * 0.82 alpha:1].CGColor];
+    _glow.colors = @[(id)[tc colorWithAlphaComponent:0.20].CGColor, (id)[tc colorWithAlphaComponent:0].CGColor];
+}
+
+- (void)clearChips {
+    for (UIView *v in _chips.arrangedSubviews) { [_chips removeArrangedSubview:v]; [v removeFromSuperview]; }
 }
 
 - (void)showPlaceholder:(NSString *)text {
     _comp = nil;
-    _accent.backgroundColor = UIColor.systemGrayColor;
+    [self setTierColor:UIColor.systemGrayColor];
     _tierBadge.text = @"?";
-    _tierBadge.backgroundColor = UIColor.systemGrayColor;
     _title.text = text;
-    _subtitle.text = @"";
     _detail.text = @"";
+    [self clearChips];
     for (UIView *v in _traitsRow.arrangedSubviews) { [_traitsRow removeArrangedSubview:v]; [v removeFromSuperview]; }
     for (UIView *v in _unitsBox.subviews) [v removeFromSuperview];
     _unitsHeight.constant = 0;
+}
+
+static NSString *ShortStyle(NSString *lv) {
+    if (!lv.length) return nil;
+    NSString *s = [lv componentsSeparatedByString:@" · "].firstObject;
+    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"^(\\d)-Cost\\s+" options:NSRegularExpressionCaseInsensitive error:nil];
+    NSTextCheckingResult *m = [re firstMatchInString:s options:0 range:NSMakeRange(0, s.length)];
+    if (m) s = [NSString stringWithFormat:@"%@ · %@%@", [s substringFromIndex:NSMaxRange(m.range)], [s substringWithRange:[m rangeAtIndex:1]], TFTL(@" vàng", @"-cost")];
+    return s;
 }
 
 - (void)showComp:(TFTMetaComp *)comp {
     if (!comp) { [self showPlaceholder:TFTL(@"Chưa chọn đội hình", @"No comp selected")]; return; }
     _comp = comp;
     UIColor *tc = TFTTierColor(comp.tier);
-    _accent.backgroundColor = tc;
+    [self setTierColor:tc];
     _tierBadge.text = comp.tier.length ? comp.tier : @"–";
-    _tierBadge.backgroundColor = tc;
+    _title.text = comp.name ?: @"";
 
-    NSMutableAttributedString *tt = [[NSMutableAttributedString alloc] initWithString:comp.name ?: @""];
-    if (comp.tag.length) {
-        [tt appendAttributedString:[[NSAttributedString alloc] initWithString:@"  "]];
-        [tt appendAttributedString:[[NSAttributedString alloc] initWithString:comp.tag
-            attributes:@{NSFontAttributeName: TFTRoundedFont(11, UIFontWeightHeavy),
-                         NSForegroundColorAttributeName: [UIColor colorWithRed:1 green:0.42 blue:0.72 alpha:1],
-                         NSBaselineOffsetAttributeName: @2}]];
+    [self clearChips];
+    CGFloat cf = 13;
+    NSString *style = ShortStyle(comp.levelling);
+    if (style.length) [_chips addArrangedSubview:Chip(style, UIColor.whiteColor, [UIColor colorWithWhite:1 alpha:0.12], cf)];
+    NSString *df = comp.difficulty.uppercaseString;
+    if (df.length) {
+        BOOL easy = [df isEqualToString:@"EASY"], hard = [df isEqualToString:@"HARD"];
+        UIColor *c = easy ? [UIColor colorWithRed:0.35 green:0.85 blue:0.5 alpha:1] : (hard ? [UIColor colorWithRed:1 green:0.42 blue:0.42 alpha:1] : [UIColor colorWithRed:1 green:0.72 blue:0.3 alpha:1]);
+        NSString *t = easy ? TFTL(@"Dễ", @"Easy") : (hard ? TFTL(@"Khó", @"Hard") : TFTL(@"Vừa", @"Medium"));
+        [_chips addArrangedSubview:Chip(t, c, [c colorWithAlphaComponent:0.16], cf)];
     }
-    _title.attributedText = tt;
-
-    NSMutableArray *sub = [NSMutableArray array];
-    if (comp.levelling.length) [sub addObject:comp.levelling];
-    NSString *stats = [comp statsLine];
-    if (stats.length) [sub addObject:stats];
-    [sub addObject:comp.source];
-    _subtitle.text = [sub componentsJoinedByString:@" · "];
+    if (comp.tag.length) {
+        UIColor *c = [UIColor colorWithRed:1 green:0.45 blue:0.75 alpha:1];
+        [_chips addArrangedSubview:Chip(comp.tag, c, [c colorWithAlphaComponent:0.16], cf)];
+    }
+    if (comp.top4Rate > 0) {
+        UIColor *c = [UIColor colorWithRed:0.45 green:0.75 blue:1 alpha:1];
+        [_chips addArrangedSubview:Chip([NSString stringWithFormat:@"Top4 %.0f%%", comp.top4Rate * 100], c, [c colorWithAlphaComponent:0.16], cf)];
+    }
+    NSString *src = [comp.source isEqualToString:@"TFT Academy"] ? @"Academy" : comp.source;
+    if (src.length) [_chips addArrangedSubview:Chip(src, [UIColor colorWithWhite:0.62 alpha:1], [UIColor colorWithWhite:1 alpha:0.06], 11)];
 
     for (UIView *v in _traitsRow.arrangedSubviews) { [_traitsRow removeArrangedSubview:v]; [v removeFromSuperview]; }
-    NSUInteger maxT = 9;
+    NSUInteger maxT = 8;
     for (NSUInteger i = 0; i < MIN(maxT, comp.traits.count); i++) {
-        [_traitsRow addArrangedSubview:[[TFTTraitHexView alloc] initWithTrait:comp.traits[i] side:24]];
+        [_traitsRow addArrangedSubview:[[TFTTraitHexView alloc] initWithTrait:comp.traits[i] side:28]];
     }
     if (comp.traits.count > maxT) {
         UILabel *more = [UILabel new];
         more.text = [NSString stringWithFormat:@"+%lu", (unsigned long)(comp.traits.count - maxT)];
-        more.font = TFTRoundedFont(11, UIFontWeightBold);
+        more.font = TFTRoundedFont(13, UIFontWeightBold);
         more.textColor = [UIColor colorWithWhite:0.6 alpha:1];
         [_traitsRow addArrangedSubview:more];
     }
@@ -829,6 +889,9 @@ static NSArray *StyleColors(NSString *style) {
 
 - (void)layoutSubviews {
     [super layoutSubviews];
+    [CATransaction begin]; [CATransaction setDisableActions:YES];
+    _glow.frame = self.bounds;
+    [CATransaction commit];
     [self layoutUnitsForBoxWidth:_unitsBox.bounds.size.width];
 }
 
@@ -846,7 +909,7 @@ static NSArray *StyleColors(NSString *style) {
     CGFloat gap = 4;
     NSUInteger perRow = n;
     CGFloat side = MIN(_maxTileSide, floor((w - gap * (perRow - 1)) / perRow));
-    if (side < 32) {
+    if (side < 42) {   // quá nhỏ thì chia 2 hàng cho ảnh tướng to, dễ nhìn
         perRow = (NSUInteger)ceil(n / 2.0);
         side = MIN(_maxTileSide, floor((w - gap * (perRow - 1)) / perRow));
     }
@@ -884,8 +947,8 @@ static NSArray *StyleColors(NSString *style) {
         [NSLayoutConstraint activateConstraints:@[
             [_card.leadingAnchor constraintEqualToAnchor:self.contentView.leadingAnchor constant:12],
             [_card.trailingAnchor constraintEqualToAnchor:self.contentView.trailingAnchor constant:-12],
-            [_card.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:6],
-            [_card.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-6],
+            [_card.topAnchor constraintEqualToAnchor:self.contentView.topAnchor constant:7],
+            [_card.bottomAnchor constraintEqualToAnchor:self.contentView.bottomAnchor constant:-7],
         ]];
     }
     return self;
@@ -1054,12 +1117,12 @@ static NSArray *StyleColors(NSString *style) {
     if (ip.section == 0) {
         TFTCompCell *cell = [tv dequeueReusableCellWithIdentifier:@"comp" forIndexPath:ip];
         TFTMetaComp *c = _rows[ip.row];
-        cell.card.fontSize = 16;
-        cell.card.maxTileSide = 40;
+        cell.card.fontSize = 18;
+        cell.card.maxTileSide = 54;
         [cell.card showComp:c];
         BOOL sel = [c.compId isEqualToString:_selectedId];
-        cell.card.layer.borderWidth = sel ? 2.5 : 0;
-        cell.card.layer.borderColor = UIColor.systemBlueColor.CGColor;
+        cell.card.layer.borderWidth = sel ? 2.5 : 1;
+        cell.card.layer.borderColor = sel ? UIColor.systemBlueColor.CGColor : [UIColor colorWithWhite:1 alpha:0.07].CGColor;
         return cell;
     }
     UITableViewCell *cell = [tv dequeueReusableCellWithIdentifier:@"plain" forIndexPath:ip];
