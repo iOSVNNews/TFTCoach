@@ -36,6 +36,8 @@ static const uint16_t kTFTLinkPort = 47823;
     BOOL _flip;                 // hình bị ngược 180° → lật lại
     int _miss;                  // số khung liên tiếp không đọc được gì trong trận
     NSArray *_listTexts, *_midTexts, *_traitTexts;
+    NSString *_invJPEG;            // ảnh hàng đồ bên trái (base64) để app so với icon trang bị
+    CFAbsoluteTime _invAt;
     NSInteger _xpCur, _xpNeed;
     NSArray *_lastShop;
     NSInteger _placement;                   // hạng cuối trận (0 = chưa có)
@@ -180,6 +182,21 @@ static NSInteger NumberIn(NSString *s) {
         @autoreleasepool { midObs   = OCR(img, ctx, midROI, 1400); }
         @autoreleasepool { listObs  = OCR(img, ctx, listROI, 700); }
         @autoreleasepool { traitObs = OCR(img, ctx, traitROI, 700); }
+    }
+    // Hàng đồ bên trái (2 cột ô đồ): gửi ảnh nhỏ ~1 giây/lần, app nhận diện bằng cách so icon.
+    if (CFAbsoluteTimeGetCurrent() - _invAt > 1.0) {
+        _invAt = CFAbsoluteTimeGetCurrent();
+        CGRect invROI = CGRectMake(0.050, 0.26, 0.105, 0.64);
+        CGRect e = img.extent;
+        CGRect r = CGRectMake(invROI.origin.x * e.size.width, invROI.origin.y * e.size.height, invROI.size.width * e.size.width, invROI.size.height * e.size.height);
+        CIImage *c = [img imageByCroppingToRect:r];
+        CGFloat sc = MIN(1.0, 180.0 / r.size.width);
+        c = [c imageByApplyingTransform:CGAffineTransformMakeScale(sc, sc)];
+        c = [c imageByApplyingTransform:CGAffineTransformMakeTranslation(-c.extent.origin.x, -c.extent.origin.y)];
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        NSData *jpg = [ctx JPEGRepresentationOfImage:c colorSpace:cs options:@{(id)kCGImageDestinationLossyCompressionQuality: @0.85}];
+        CGColorSpaceRelease(cs);
+        _invJPEG = jpg ? [jpg base64EncodedStringWithOptions:0] : nil;
     }
     NSMutableArray *tt = [NSMutableArray array];
     for (VNRecognizedTextObservation *ob in traitObs) {
@@ -373,6 +390,7 @@ static NSInteger NumberIn(NSString *s) {
     msg[@"list"] = _listTexts ?: @[];
     msg[@"mid"] = _midTexts ?: @[];
     msg[@"traits"] = _traitTexts ?: @[];
+    if (_invJPEG && [_phase isEqualToString:@"match"]) msg[@"inv"] = _invJPEG;
     msg[@"changed"] = @(changed);
     return msg;
 }
@@ -396,7 +414,16 @@ static NSInteger NumberIn(NSString *s) {
     if (poll(&p, 1, 300) == 1 && (p.revents & POLLOUT)) {
         int err = 0; socklen_t len = sizeof err;
         getsockopt(s, SOL_SOCKET, SO_ERROR, &err, &len);
-        if (!err) send(s, d.bytes, d.length, 0);
+        if (!err) {
+            // gửi hết (socket không chặn có thể chỉ gửi được một phần)
+            size_t off = 0;
+            for (int tries = 0; off < d.length && tries < 200; tries++) {
+                ssize_t n = send(s, (const char *)d.bytes + off, d.length - off, 0);
+                if (n > 0) { off += (size_t)n; continue; }
+                struct pollfd q = {s, POLLOUT, 0};
+                if (poll(&q, 1, 100) <= 0) break;
+            }
+        }
     }
     close(s);
 }

@@ -513,7 +513,7 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
 - (NSDictionary<NSString *, NSArray<TFTMetaItem *> *> *)itemCatalog {
     NSMutableDictionary *ref = [NSMutableDictionary dictionary];
     for (id x in Arr(_lookup[@"items"])) ref[Str(Dict(x)[@"apiName"])] = x;
-    NSMutableArray *normal = [NSMutableArray array], *radiant = [NSMutableArray array], *artifact = [NSMutableArray array], *emblem = [NSMutableArray array];
+    NSMutableArray *normal = [NSMutableArray array], *radiant = [NSMutableArray array], *artifact = [NSMutableArray array], *emblem = [NSMutableArray array], *component = [NSMutableArray array];
     for (id x in Arr(_lookup[@"items"])) {
         NSDictionary *d = Dict(x);
         NSString *api = Str(d[@"apiName"]), *name = Str(d[@"name"]);
@@ -535,7 +535,8 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
             [parts addObject:c];
         }
         it.components = parts;
-        if ([low containsString:@"radiant"]) [radiant addObject:it];
+        if ([low containsString:@"component"] && comp.count == 0) [component addObject:it];
+        else if ([low containsString:@"radiant"]) [radiant addObject:it];
         else if ([low containsString:@"artifact"] || [low containsString:@"ornn"]) [artifact addObject:it];
         else if ([low containsString:@"emblem"]) [emblem addObject:it];
         else if (comp.count == 2) [normal addObject:it];
@@ -562,7 +563,8 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
     }
     NSComparator byName = ^NSComparisonResult(TFTMetaItem *a, TFTMetaItem *b) { return [a.name localizedCompare:b.name]; };
     return @{@"normal": [normal sortedArrayUsingComparator:byName], @"radiant": [radiant sortedArrayUsingComparator:byName],
-             @"artifact": [artifact sortedArrayUsingComparator:byName], @"emblem": [emblem sortedArrayUsingComparator:byName]};
+             @"artifact": [artifact sortedArrayUsingComparator:byName], @"emblem": [emblem sortedArrayUsingComparator:byName],
+             @"component": [component sortedArrayUsingComparator:byName]};
 }
 
 - (NSString *)updatedAgoText {

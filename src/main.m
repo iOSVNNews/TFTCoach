@@ -9,6 +9,7 @@
 #import "tft_screen_link.h"
 #import "tft_brand.h"
 #import "tft_comp_builder.h"
+#import "tft_item_vision.h"
 #import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "tft_comp_views.h"
 #import "tft_lang.h"
@@ -331,6 +332,8 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     NSMutableDictionary<NSString *, NSNumber *> *_oppScore;   // sức mạnh sân từng đối thủ (khi xem sân họ)
     NSString *_tlTarget, *_tlMode;            // mode: scout / fight / pve
     CFAbsoluteTime _tlAt;
+    NSArray<NSDictionary *> *_bench;          // trang bị nhận ra ở hàng đồ: @{item, group}
+    NSString *_benchCand; int _benchHits;
     CFAbsoluteTime _itemOfferAt;
     NSInteger _shopMiss;
     NSInteger _xpCur, _xpNeed;
@@ -699,6 +702,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     if (_mode != TFTModePlan) { _mode = TFTModePlan; [self rebuildModeMenu]; }
     [self loadInputForMode];
     _input.text = [_statePanel stateTextWithComp:_selectedComp];   // ván lấy từ bảng/Live, không nhập tay
+    [TFTMetaStore.shared ensureLookup:^{ [TFTItemVision.shared prepare]; }];   // tải icon trang bị để nhận diện bằng hình
     [self applyFonts];
     [self updateAskButton];
     [self refreshHUDFromState];
@@ -1405,6 +1409,11 @@ static bool OnPiece(const char *utf8, void *user) {
                               _streak >= 2 ? [NSString stringWithFormat:TFTL(@", chuỗi thắng %ld", @", win streak %ld"), (long)_streak]
                               : (_streak <= -2 ? [NSString stringWithFormat:TFTL(@", chuỗi thua %ld", @", loss streak %ld"), (long)-_streak] : @"")];
     }
+    if (TFTGlobalStateText && _bench.count) {
+        NSMutableArray *bn = [NSMutableArray array];
+        for (NSDictionary *b in _bench) [bn addObject:[b[@"item"] name]];
+        TFTGlobalStateText = [TFTGlobalStateText stringByAppendingFormat:TFTL(@", trang bị đang có: %@", @", items held: %@"), [bn componentsJoinedByString:@", "]];
+    }
     TFTGlobalInputText = _input.text ?: @"";
     _hudPreview.model = [self buildHUDModel];
     [_pip refreshFrame];
@@ -1464,6 +1473,7 @@ static bool OnPiece(const char *utf8, void *user) {
         _streak = 0;
         _lastIncome = 0; _lastIncomeRound = nil; _awaitIncome = NO;
         _myScore = 0; [_oppScore removeAllObjects]; _tlMode = nil; _tlTarget = nil;
+        _bench = nil; _benchCand = nil;
         _liveShop = nil;
         [_oppHistory removeAllObjects];
         _oppRound = nil;
@@ -1507,6 +1517,7 @@ static bool OnPiece(const char *utf8, void *user) {
         [self flashStatus:[NSString stringWithFormat:TFTL(@"Đã tự ghi kết quả trận: hạng %ld.", @"Game result saved: #%ld."), (long)place]];
     }
     [NSUserDefaults.standardUserDefaults setObject:@{@"w": @(_gameWins), @"l": @(_gameLosses), @"r": _lastResultRound ?: @"", @"p": @(_placementSaved), @"s": @(_streak)} forKey:@"gameWL"];
+    if ([self inMatch] && [st[@"inv"] isKindOfClass:NSString.class]) [self readBenchImage:st[@"inv"]];
     if ([self inMatch]) {
         [self readLobbyList:st[@"list"] mid:st[@"mid"] round:r];
         [self readBoardView:st[@"mid"] traits:st[@"traits"] round:r];
@@ -1737,6 +1748,73 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
         [parts addObject:[NSString stringWithFormat:@"Top %@ %.0f%%", r[0], pct]];
     }
     return parts.count ? [parts componentsJoinedByString:@" · "] : nil;
+}
+
+// Hàng đồ bên trái: nhận diện bằng hình (so với icon MetaTFT). Nhận khi 2 lần liên tiếp giống nhau.
+- (void)readBenchImage:(NSString *)b64 {
+    TFTItemVision *v = TFTItemVision.shared;
+    if (!v.ready) { [TFTMetaStore.shared ensureLookup:^{ [v prepare]; }]; return; }
+    NSData *d = [[NSData alloc] initWithBase64EncodedString:b64 options:0];
+    UIImage *img = d ? [UIImage imageWithData:d] : nil;
+    if (!img) return;
+    NSArray *found = [v recognizeBench:img];
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSDictionary *f in found) [names addObject:[f[@"item"] name]];
+    NSString *sig = [names componentsJoinedByString:@"|"];
+    if ([sig isEqualToString:_benchCand]) { if (++_benchHits >= 2) _bench = found; }
+    else { _benchCand = sig; _benchHits = 1; }
+}
+
+// Đồ đội cần: tên gọn → tướng (đồ của đội meta, carry trước, rồi đồ gợi ý lolchess).
+- (NSDictionary<NSString *, NSString *> *)wantedItems {
+    NSMutableDictionary *want = [NSMutableDictionary dictionary];
+    NSDictionary *cat = [TFTMetaStore.shared itemCatalog];
+    NSMutableArray *units = [NSMutableArray arrayWithArray:_selectedComp.units ?: @[]];
+    NSString *carry = _selectedComp.carryName;
+    [units sortUsingComparator:^NSComparisonResult(TFTMetaUnit *a, TFTMetaUnit *b) {
+        return [a.name isEqualToString:carry] ? NSOrderedAscending : ([b.name isEqualToString:carry] ? NSOrderedDescending : NSOrderedSame);
+    }];
+    for (TFTMetaUnit *u in units) for (TFTMetaItem *it in u.items) if (!want[FoldName(it.name)]) want[FoldName(it.name)] = u.name;
+    for (TFTMetaUnit *u in units) {
+        for (NSString *k in [TFTMetaStore.shared recommendedItemKeysForChampionName:u.name]) {
+            NSString *bare = [k hasPrefix:@"DA_"] ? [k substringFromIndex:3] : k;
+            for (NSString *g in cat) for (TFTMetaItem *it in cat[g]) {
+                NSString *ik = [it.key hasPrefix:@"DA_"] ? [it.key substringFromIndex:3] : it.key;
+                if ([ik caseInsensitiveCompare:bare] == NSOrderedSame && !want[FoldName(it.name)]) want[FoldName(it.name)] = u.name;
+            }
+        }
+    }
+    return want;
+}
+
+// Gợi ý ghép đồ từ món thành phần đang có trên hàng đồ.
+- (NSString *)benchLine {
+    if (!_bench.count) return nil;
+    NSMutableArray *names = [NSMutableArray array], *comps = [NSMutableArray array];
+    for (NSDictionary *b in _bench) { [names addObject:[b[@"item"] name]]; if ([b[@"group"] isEqualToString:@"component"]) [comps addObject:b[@"item"]]; }
+    NSMutableString *line = [NSMutableString stringWithFormat:TFTL(@"🎒 Đồ: %@", @"🎒 Items: %@"), [names componentsJoinedByString:@", "]];
+    if (comps.count >= 2 && _selectedComp) {
+        NSDictionary *want = [self wantedItems];
+        NSString *carry = _selectedComp.carryName;
+        TFTMetaItem *bestItem = nil; NSString *bestWho = nil; TFTMetaItem *ba = nil, *bb = nil; NSInteger bestScore = -1;
+        for (TFTMetaItem *full in [TFTMetaStore.shared itemCatalog][@"normal"]) {
+            if (full.components.count != 2) continue;
+            NSString *k1 = full.components[0].key, *k2 = full.components[1].key;
+            for (NSUInteger i = 0; i < comps.count; i++) for (NSUInteger j = i + 1; j < comps.count; j++) {
+                TFTMetaItem *a = comps[i], *b = comps[j];
+                BOOL ok = ([a.key isEqualToString:k1] && [b.key isEqualToString:k2]) || ([a.key isEqualToString:k2] && [b.key isEqualToString:k1]);
+                if (!ok) continue;
+                NSString *who = want[FoldName(full.name)];
+                NSInteger sc = who ? ([who isEqualToString:carry] ? 3 : 2) : 0;
+                if (sc > bestScore) { bestScore = sc; bestItem = full; bestWho = who; ba = a; bb = b; }
+            }
+        }
+        if (bestItem && bestScore > 0)
+            [line appendFormat:TFTL(@" · Ghép %@ + %@ = %@ (cho %@)", @" · Combine %@ + %@ = %@ (for %@)"), ba.name, bb.name, bestItem.name, bestWho];
+        else if (bestItem)
+            [line appendString:TFTL(@" · Chưa ghép được món đội cần, giữ thành phần", @" · No comp item yet, hold components")];
+    }
+    return line;
 }
 
 // Màn "Chọn Một" trang bị (Tạo Tác, Ánh Sáng, rương đồ, đồ thường): dò tên, xếp hạng theo đội đang theo.
@@ -2181,6 +2259,8 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
     if (lvl) [shortAdv insertObject:lvl atIndex:MIN(events, shortAdv.count)];
     NSString *pos = [self positioningLine:m.level];
     if (pos) [shortAdv insertObject:pos atIndex:MIN(events + (lvl ? 1 : 0), shortAdv.count)];
+    NSString *bl = [self benchLine];
+    if (bl) [shortAdv insertObject:bl atIndex:MIN(events, shortAdv.count)];
     // Tướng cần mở khoá trong đội: nhắc điều kiện mở khoá (đến khi có trên bàn).
     for (TFTMetaUnit *u in ([_guide boardForLevel:m.level > 0 ? m.level : 8] ?: _selectedComp.units)) {
         if (!u.unlock.length) continue;
@@ -2193,7 +2273,7 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
 
     // Giữ ổn định: chỉ đổi lời khuyên khi tình huống đổi (vòng, cấp, mốc 10 vàng, shop, lõi, hạng, câu AI).
     NSString *key = [NSString stringWithFormat:@"%@|%ld|%ld|%ld|%ld|%@|%d|%ld|%@|%lu|%@",
-                     m.round, (long)m.level, (long)(m.gold / 10), (long)_streak, (long)_lastIncome, [[_liveShop componentsJoinedByString:@","] stringByAppendingString:[self matchupLine] ?: @""],
+                     m.round, (long)m.level, (long)(m.gold / 10), (long)_streak, (long)_lastIncome, [[[_liveShop componentsJoinedByString:@","] stringByAppendingString:[self matchupLine] ?: @""] stringByAppendingString:_benchCand ?: @""],
                      (_augOffer.count && CFAbsoluteTimeGetCurrent() - _augOfferAt < 15) + 2 * (_itemOffer.count && CFAbsoluteTimeGetCurrent() - _itemOfferAt < 20), (long)m.place,
                      _selectedComp.compId, (unsigned long)m.decision.hash, _autoAIRunning ? @"ai" : @""];
     if ([key isEqualToString:_hudKey] && _hudCache) {

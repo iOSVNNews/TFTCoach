@@ -53,8 +53,8 @@ static const uint16_t kTFTLinkPort = 47823;
         struct timeval tv = {0, 300000};
         setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
         NSMutableData *buf = [NSMutableData data];
-        char tmp[2048];
-        for (int i = 0; i < 8 && buf.length < 16384; i++) {
+        char tmp[16384];
+        for (int i = 0; i < 400 && buf.length < 1024 * 1024; i++) {   // tin có ảnh hàng đồ: vài chục KB
             ssize_t n = recv(c, tmp, sizeof tmp, 0);
             if (n <= 0) break;
             [buf appendBytes:tmp length:(NSUInteger)n];
