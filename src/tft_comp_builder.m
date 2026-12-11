@@ -462,6 +462,8 @@ static NSInteger TierRank(NSString *t) {
     NSString *_dragKind;      // "champ" | "item" | "unit"
     NSString *_dragKey;
     TFTMetaUnit *_dragUnit;
+    NSMutableArray<NSDictionary *> *_history;   // thao tác thêm: @{t: u|i, u: unit, i: item}
+    UIStackView *_augChips;
 }
 
 - (instancetype)initWithComp:(TFTMetaComp *)comp {
@@ -472,6 +474,7 @@ static NSInteger TierRank(NSString *t) {
         _augs = [NSMutableArray array];
         for (NSUInteger i = 0; i < comp.augments.count; i++)
             [_augs addObject:@{@"name": comp.augments[i], @"key": i < comp.augmentKeys.count ? comp.augmentKeys[i] : @""}];
+        _history = [NSMutableArray array];
         _nameField = [UITextField new];
         _nameField.text = comp.name.length ? comp.name : TFTL(@"Đội của tôi", @"My comp");
         self.title = TFTL(@"Tự build đội hình", @"Build your comp");
@@ -554,7 +557,58 @@ static NSInteger TierRank(NSString *t) {
     hint.numberOfLines = 0;
     [st addArrangedSubview:hint];
 
-    _augButton = Pill(@"", @"sparkles", [UIColor colorWithWhite:1 alpha:0.10], self, @selector(pickAugs));
+    // Nút xoá nhanh
+    UIButton *(^tool)(NSString *, NSString *, UIColor *, SEL) = ^UIButton *(NSString *title, NSString *sym, UIColor *col, SEL sel) {
+        UIButtonConfiguration *c = [UIButtonConfiguration grayButtonConfiguration];
+        c.title = title;
+        c.image = [UIImage systemImageNamed:sym];
+        c.imagePlacement = NSDirectionalRectEdgeTop;
+        c.imagePadding = 4;
+        c.baseForegroundColor = col;
+        c.cornerStyle = UIButtonConfigurationCornerStyleMedium;
+        c.contentInsets = NSDirectionalEdgeInsetsMake(8, 2, 8, 2);
+        c.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *in) {
+            NSMutableDictionary *m = [in mutableCopy];
+            m[NSFontAttributeName] = TFTRoundedFont(11, UIFontWeightSemibold);
+            return m;
+        };
+        c.titleLineBreakMode = NSLineBreakByWordWrapping;
+        UIButton *b = [UIButton buttonWithConfiguration:c primaryAction:nil];
+        b.titleLabel.numberOfLines = 2;
+        b.titleLabel.textAlignment = NSTextAlignmentCenter;
+        [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
+        TFTAddPressAnimation(b);
+        return b;
+    };
+    UIColor *amber = [UIColor colorWithRed:0.98 green:0.78 blue:0.36 alpha:1], *red = [UIColor colorWithRed:1.0 green:0.42 blue:0.42 alpha:1];
+    UIStackView *tools = [[UIStackView alloc] initWithArrangedSubviews:@[
+        tool(TFTL(@"Bỏ tướng\nvừa thêm", @"Undo\nunit"), @"arrow.uturn.backward", UIColor.whiteColor, @selector(undoUnit)),
+        tool(TFTL(@"Bỏ đồ\nvừa lắp", @"Undo\nitem"), @"arrow.uturn.backward.circle", amber, @selector(undoItem)),
+        tool(TFTL(@"Xoá hết\nđồ", @"Clear\nitems"), @"shield.slash", amber, @selector(clearItems)),
+        tool(TFTL(@"Xoá hết\ntướng", @"Clear\nunits"), @"trash", red, @selector(clearAll)),
+    ]];
+    tools.distribution = UIStackViewDistributionFillEqually;
+    tools.spacing = 6;
+    [st addArrangedSubview:tools];
+
+    // Lõi: chạm vào ô lõi để xoá
+    UIStackView *augHead = [UIStackView new];
+    augHead.spacing = 8;
+    augHead.alignment = UIStackViewAlignmentCenter;
+    UILabel *augTitle = Section(TFTL(@"Lõi", @"Augments"));
+    [augHead addArrangedSubview:augTitle];
+    UILabel *augHint = [UILabel new];
+    augHint.text = TFTL(@"chạm vào lõi để xoá", @"tap to remove");
+    augHint.font = TFTRoundedFont(12, UIFontWeightRegular);
+    augHint.textColor = UIColor.secondaryLabelColor;
+    [augHead addArrangedSubview:augHint];
+    [augHead addArrangedSubview:[UIView new]];
+    [st addArrangedSubview:augHead];
+    _augChips = [UIStackView new];
+    _augChips.axis = UILayoutConstraintAxisVertical;
+    _augChips.spacing = 6;
+    [st addArrangedSubview:_augChips];
+    _augButton = Pill(TFTL(@"Thêm lõi", @"Add augment"), @"plus.circle.fill", [UIColor colorWithWhite:1 alpha:0.10], self, @selector(pickAugs));
     [st addArrangedSubview:_augButton];
     UIStackView *actions = [[UIStackView alloc] initWithArrangedSubviews:@[
         Pill(TFTL(@"Lưu", @"Save"), @"square.and.arrow.down.fill", [UIColor colorWithRed:0.25 green:0.45 blue:0.95 alpha:1], self, @selector(save)),
@@ -610,6 +664,7 @@ static NSInteger TierRank(NSString *t) {
     _nameField.text = TFTL(@"Đội của tôi", @"My comp");
     [_team removeAllObjects];
     [_augs removeAllObjects];
+    [_history removeAllObjects];
     [self refreshAugButton];
     [self reloadSaved];
     [self reloadTeam];
@@ -618,12 +673,93 @@ static NSInteger TierRank(NSString *t) {
 #pragma mark Lõi
 
 - (void)refreshAugButton {
-    UIButtonConfiguration *c = _augButton.configuration;
-    NSMutableArray *n = [NSMutableArray array];
-    for (NSDictionary *a in _augs) [n addObject:a[@"name"]];
-    c.title = n.count ? [NSString stringWithFormat:TFTL(@"Lõi: %@", @"Augments: %@"), [n componentsJoinedByString:@" · "]] : TFTL(@"Chọn lõi cho đội (tuỳ chọn)", @"Pick augments (optional)");
-    c.titleLineBreakMode = NSLineBreakByTruncatingTail;
-    _augButton.configuration = c;
+    for (UIView *v in _augChips.arrangedSubviews) { [_augChips removeArrangedSubview:v]; [v removeFromSuperview]; }
+    for (NSDictionary *a in _augs) {
+        UIButtonConfiguration *c = [UIButtonConfiguration filledButtonConfiguration];
+        c.title = a[@"name"];
+        c.image = [UIImage systemImageNamed:@"xmark.circle.fill"];
+        c.imagePlacement = NSDirectionalRectEdgeTrailing;
+        c.imagePadding = 8;
+        c.baseBackgroundColor = [UIColor colorWithRed:0.55 green:0.35 blue:0.95 alpha:0.35];
+        c.baseForegroundColor = UIColor.whiteColor;
+        c.cornerStyle = UIButtonConfigurationCornerStyleLarge;
+        c.contentInsets = NSDirectionalEdgeInsetsMake(10, 14, 10, 14);
+        c.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *in) {
+            NSMutableDictionary *m = [in mutableCopy];
+            m[NSFontAttributeName] = TFTRoundedFont(15, UIFontWeightSemibold);
+            return m;
+        };
+        UIButton *b = [UIButton buttonWithConfiguration:c primaryAction:nil];
+        b.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
+        b.accessibilityIdentifier = a[@"name"];
+        [b addTarget:self action:@selector(removeAug:) forControlEvents:UIControlEventTouchUpInside];
+        TFTAddPressAnimation(b);
+        [_augChips addArrangedSubview:b];
+    }
+    _augChips.hidden = _augs.count == 0;
+    _augButton.hidden = _augs.count >= 3;
+}
+
+- (void)removeAug:(UIButton *)b {
+    NSIndexSet *ix = [_augs indexesOfObjectsPassingTest:^BOOL(NSDictionary *a, NSUInteger i, BOOL *stop) { return [a[@"name"] isEqualToString:b.accessibilityIdentifier]; }];
+    [_augs removeObjectsAtIndexes:ix];
+    [[UISelectionFeedbackGenerator new] selectionChanged];
+    [self refreshAugButton];
+}
+
+#pragma mark Xoá nhanh
+
+- (void)undoUnit {
+    for (NSInteger i = (NSInteger)_history.count - 1; i >= 0; i--) {
+        NSDictionary *h = _history[i];
+        [_history removeObjectAtIndex:i];
+        if ([h[@"t"] isEqualToString:@"u"] && [_team containsObject:h[@"u"]]) {
+            [_team removeObject:h[@"u"]];
+            [[UIImpactFeedbackGenerator new] impactOccurred];
+            [self reloadTeam];
+            return;
+        }
+    }
+    if (_team.count) { [_team removeLastObject]; [self reloadTeam]; }
+}
+
+- (void)undoItem {
+    for (NSInteger i = (NSInteger)_history.count - 1; i >= 0; i--) {
+        NSDictionary *h = _history[i];
+        if (![h[@"t"] isEqualToString:@"i"]) continue;
+        [_history removeObjectAtIndex:i];
+        TFTMetaUnit *u = h[@"u"];
+        if (![_team containsObject:u]) continue;
+        NSMutableArray *m = [u.items mutableCopy];
+        NSUInteger idx = [m indexOfObjectIdenticalTo:h[@"i"]];
+        if (idx == NSNotFound) continue;
+        [m removeObjectAtIndex:idx];
+        u.items = m;
+        [[UIImpactFeedbackGenerator new] impactOccurred];
+        [self reloadTeam];
+        return;
+    }
+}
+
+- (void)clearItems {
+    for (TFTMetaUnit *u in _team) u.items = @[];
+    [_history filterUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *h, NSDictionary *b) { return ![h[@"t"] isEqualToString:@"i"]; }]];
+    [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeSuccess];
+    [self reloadTeam];
+}
+
+- (void)clearAll {
+    if (!_team.count) return;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:TFTL(@"Xoá hết tướng?", @"Remove all units?")
+                                                               message:TFTL(@"Bàn cờ sẽ trống (lõi và tên đội vẫn giữ).", @"The board will be empty (augments and name stay).")
+                                                        preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:TFTL(@"Huỷ", @"Cancel") style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:TFTL(@"Xoá hết", @"Remove all") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *x) {
+        [self->_team removeAllObjects];
+        [self->_history removeAllObjects];
+        [self reloadTeam];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
 }
 
 - (void)pickAugs {
@@ -677,6 +813,7 @@ static NSInteger TierRank(NSString *t) {
     [_augs removeAllObjects];
     for (NSUInteger i = 0; i < c.augments.count; i++)
         [_augs addObject:@{@"name": c.augments[i], @"key": i < c.augmentKeys.count ? c.augmentKeys[i] : @""}];
+    [_history removeAllObjects];
     [self fixPositions];
     [self refreshAugButton];
     [self reloadSaved];
@@ -747,6 +884,7 @@ static NSInteger TierRank(NSString *t) {
         if (!u) return;
         u.pos = -1;
         [_team addObject:u];
+        [_history addObject:@{@"t": @"u", @"u": u}];
     }
     if (cell < 0) cell = [self firstFreeCellFor:u.role];
     TFTMetaUnit *occ = [_board unitAtCell:cell];
@@ -762,6 +900,7 @@ static NSInteger TierRank(NSString *t) {
     if (!u || !it) return;
     if (u.items.count >= 3) { [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeWarning]; return; }
     u.items = [(u.items ?: @[]) arrayByAddingObject:it];
+    [_history addObject:@{@"t": @"i", @"u": u, @"i": it}];
     [[UIImpactFeedbackGenerator new] impactOccurred];
     [self reloadTeam];
 }
