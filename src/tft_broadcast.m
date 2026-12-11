@@ -124,11 +124,10 @@ static NSInteger NumberIn(NSString *s) {
     // Game chơi ngang. Nếu iOS gửi khung dọc thì thử xoay 2 chiều, nhớ chiều nào đọc ra chữ.
     if (img.extent.size.height > img.extent.size.width) {
         // Đã từng thấy khung ngang (TFT) mà giờ khung dọc → đang ở app khác: giữ nguyên số cũ, không đọc.
-        if (_sawLandscape) { [self send:[self stateMessageChanged:NO seen:@[]]]; return; }
-        CGImagePropertyOrientation tryO = _rotateLeft ? kCGImagePropertyOrientationLeft : kCGImagePropertyOrientationRight;
-        img = [[raw imageByApplyingCGOrientation:tryO] imageByApplyingTransform:CGAffineTransformIdentity];
-        img = [img imageByApplyingTransform:CGAffineTransformMakeTranslation(-img.extent.origin.x, -img.extent.origin.y)];
-        _rotated = YES;
+        // TFT chỉ chơi màn hình ngang. Khung dọc = đang ở app khác (kể cả TFT Coach): không đọc gì,
+        // giữ nguyên số đã có (tránh đọc nhầm % pin, giờ… thành vàng).
+        [self send:[self stateMessageChanged:NO seen:@[]]];
+        return;
     } else {
         _rotated = NO;
         _sawLandscape = YES;
@@ -206,6 +205,9 @@ static NSInteger NumberIn(NSString *s) {
     VNRecognizeTextRequest *mid = nil;   // giữ tên biến cũ cho đoạn dưới
     (void)mid;
 
+    // Vàng, cấp, shop chỉ có nghĩa khi đang trong trận (vừa thấy chữ vòng đấu).
+    BOOL inGame = round != nil || (CFAbsoluteTimeGetCurrent() - _roundSeenAt < 20 && _roundSeenAt > 0);
+    if (!inGame) { gold = -1; level = -1; [bottomTexts removeAllObjects]; _lastShop = @[]; }
     // Chỉ chấp nhận khi đọc giống nhau 2 lần liên tiếp để tránh nhiễu.
     BOOL changed = NO;
     if (round) {

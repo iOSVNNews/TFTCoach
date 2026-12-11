@@ -1277,8 +1277,17 @@ static bool OnPiece(const char *utf8, void *user) {
     bps.lineSpacing = 2;
     bps.paragraphSpacing = 4;
     [banner addAttribute:NSParagraphStyleAttributeName value:bps range:NSMakeRange(0, banner.length)];
+    if (![self inMatch]) {
+        NSString *ph = TFTLivePhase();
+        NSString *msg = ph ? [NSString stringWithFormat:TFTL(@"%@ — chưa có thông tin trận", @"%@ — no game info yet"), TFTLivePhaseText(ph)]
+                           : TFTL(@"Chưa có thông tin trận. Bật Live ở mục Ván của bạn rồi vào trận.", @"No game info yet. Start Live in Your game, then join a game.");
+        banner = [[NSMutableAttributedString alloc] initWithString:msg attributes:@{NSFontAttributeName: TFTRoundedFont(_fontSize - 3, UIFontWeightSemibold),
+                                                                                  NSForegroundColorAttributeName: UIColor.secondaryLabelColor}];
+    }
     _econBanner.attributedText = banner;
-    if (_lastAdvice.action == TFT_ECON_ROLL_ALLIN || _lastAdvice.action == TFT_ECON_ROLL_SLOW) {
+    if (![self inMatch]) {
+        _econBanner.backgroundColor = [UIColor colorWithWhite:1 alpha:0.05];
+    } else if (_lastAdvice.action == TFT_ECON_ROLL_ALLIN || _lastAdvice.action == TFT_ECON_ROLL_SLOW) {
         _econBanner.backgroundColor = [UIColor colorWithRed:0.95 green:0.45 blue:0.20 alpha:0.22];
     } else if (_lastAdvice.action == TFT_ECON_LEVEL) {
         _econBanner.backgroundColor = [UIColor colorWithRed:0.25 green:0.55 blue:0.95 alpha:0.22];
@@ -1343,6 +1352,7 @@ static bool OnPiece(const char *utf8, void *user) {
     if ((starting && (_gameWins + _gameLosses > 0 || _lastLiveRound)) ||
         (r && [r hasPrefix:@"1-"] && _lastLiveRound && ![_lastLiveRound hasPrefix:@"1-"])) {
         _lastLiveRound = nil;
+        [_statePanel applyScreenRound:@"1-1" gold:0 level:1];   // xoá số của trận trước
         _gameWins = _gameLosses = 0;
         _streak = 0;
         _liveShop = nil;
@@ -1369,13 +1379,14 @@ static bool OnPiece(const char *utf8, void *user) {
         [self flashStatus:[NSString stringWithFormat:TFTL(@"Đã tự ghi kết quả trận: hạng %ld.", @"Game result saved: #%ld."), (long)place]];
     }
     [NSUserDefaults.standardUserDefaults setObject:@{@"w": @(_gameWins), @"l": @(_gameLosses), @"r": _lastResultRound ?: @"", @"p": @(_placementSaved), @"s": @(_streak)} forKey:@"gameWL"];
-    NSArray *shop = [self matchShop:st[@"bottom"]];
+    NSArray *shop = [self inMatch] ? [self matchShop:st[@"bottom"]] : @[];
     if (shop.count >= 2 && ![shop isEqualToArray:_liveShop]) {
         _liveShop = shop;
         [_statePanel applyScreenShop:shop];
     }
-    BOOL changedPanel = [_statePanel applyScreenRound:r gold:g level:l];   // tự làm mới HUD nếu có thay đổi
     BOOL nowIn = [self inMatch];
+    [_statePanel setLiveActive:nowIn];
+    BOOL changedPanel = nowIn ? [_statePanel applyScreenRound:r gold:g level:l] : NO;   // ngoài trận: không nhận số
     if (!changedPanel && (nowIn != _wasInMatch || [st[@"changed"] boolValue])) [self refreshHUDFromState];
     _wasInMatch = nowIn;
     // Vừa bắt đầu Live trong app → tự bật HUD nổi để khi sang game vẫn thấy hướng dẫn.

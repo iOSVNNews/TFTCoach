@@ -1331,10 +1331,15 @@ static NSArray<NSString *> *AllRounds(void) {
         if (i != NSNotFound && (NSInteger)i != _stageIndex) { _stageIndex = i; ch = YES; }
     }
     if (gold >= 0 && gold <= 300 && gold != _gold) { _gold = gold; ch = YES; }
-    if (!_hasLive && (round.length || gold >= 0)) { _hasLive = YES; ch = YES; }
     if (level >= 1 && level <= 10 && level != _level) { _level = level; ch = YES; }
     if (ch) { [self refreshLabels]; [self save]; if (self.onChange) self.onChange(); }
     return ch;
+}
+
+- (void)setLiveActive:(BOOL)on {
+    if (on == _hasLive) return;
+    _hasLive = on;
+    [self refreshLabels];
 }
 
 - (BOOL)applyScreenShop:(NSArray<NSString *> *)names {

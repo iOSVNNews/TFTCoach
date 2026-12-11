@@ -92,6 +92,8 @@ NSString *TFTLevelPrompt(TFTMetaComp *comp, TFTCompGuide *guide, NSInteger level
 - (BOOL)applyScreenRound:(nullable NSString *)round gold:(NSInteger)gold level:(NSInteger)level;
 // Shop đọc từ Live (tên tướng). Trả về YES nếu có thay đổi.
 - (BOOL)applyScreenShop:(NSArray<NSString *> *)names;
+// Đang trong trận theo Live? Ngoài trận các ô vòng/cấp/vàng hiện "—".
+- (void)setLiveActive:(BOOL)on;
 @end
 
 // Nút tròn nổi, kéo được, tự bám mép màn hình.
