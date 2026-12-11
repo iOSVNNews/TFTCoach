@@ -551,7 +551,6 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
                                icon:(_alertsEnabled ? @"bell.fill" : @"bell.slash.fill")
                              action:@selector(toggleAlerts)];
     [_stack addArrangedSubview:[self rowOf:@[_pipButton, _alertButton]]];
-    [_stack addArrangedSubview:[self rowOf:@[[self gridButton:TFTL(@"Tự build đội hình", @"Build your comp") icon:@"hammer.fill" action:@selector(openBuilder)]]]];
     [_stack addArrangedSubview:[self rowOf:@[
         [self gridButton:TFTL(@"Thắng", @"Won") icon:@"checkmark" action:@selector(recordRoundWon)],
         [self gridButton:TFTL(@"Thua", @"Lost") icon:@"xmark" action:@selector(recordRoundLost)],
@@ -1422,11 +1421,7 @@ static bool OnPiece(const char *utf8, void *user) {
 }
 
 - (void)openBuilder {
-    TFTMetaComp *edit = [_selectedComp.source isEqualToString:@"custom"] ? _selectedComp : nil;
-    TFTCompBuilderViewController *b = [[TFTCompBuilderViewController alloc] initWithComp:edit];
-    UINavigationController *nav = [[UINavigationController alloc] initWithRootViewController:b];
-    nav.modalPresentationStyle = UIModalPresentationFullScreen;
-    [[self topController] presentViewController:nav animated:YES completion:nil];
+    self.tabBarController.selectedIndex = 2;   // tab Build
 }
 
 - (void)followComp:(NSNotification *)n {
@@ -2421,12 +2416,15 @@ static NSInteger RoundValue(NSString *r) {
     CGFloat fs = 17.0;
     TFTCompListViewController *list = [[TFTCompListViewController alloc] initBrowseWithFontSize:fs];
     UINavigationController *n1 = [[UINavigationController alloc] initWithRootViewController:list];
-    n1.tabBarItem = [[UITabBarItem alloc] initWithTitle:TFTL(@"Đội hình", @"Comps") image:[UIImage systemImageNamed:@"hexagon.fill"] tag:0];
+    n1.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Meta" image:[UIImage systemImageNamed:@"hexagon.fill"] tag:0];
     CoachViewController *coach = [CoachViewController new];
     UINavigationController *n2 = [[UINavigationController alloc] initWithRootViewController:coach];
     n2.tabBarItem = [[UITabBarItem alloc] initWithTitle:TFTL(@"HUD & AI", @"HUD & AI") image:[UIImage systemImageNamed:@"sparkle"] tag:1];
+    TFTCompBuilderViewController *builder = [[TFTCompBuilderViewController alloc] initWithComp:nil];
+    UINavigationController *n3 = [[UINavigationController alloc] initWithRootViewController:builder];
+    n3.tabBarItem = [[UITabBarItem alloc] initWithTitle:@"Build" image:[UIImage systemImageNamed:@"hammer.fill"] tag:2];
     UITabBarController *tabs = [UITabBarController new];
-    tabs.viewControllers = @[n1, n2];
+    tabs.viewControllers = @[n1, n2, n3];
     tabs.tabBar.tintColor = [UIColor colorWithRed:1.0 green:0.80 blue:0.35 alpha:1];
     UITabBarAppearance *tabApp = [UITabBarAppearance new];
     [tabApp configureWithDefaultBackground];

@@ -43,7 +43,7 @@
 | 💰 | **Lãi vàng thời gian thực** | Lãi hiện tại, vàng dự kiến vòng sau (5 cơ bản + lãi + chuỗi thắng/thua), còn thiếu bao nhiêu tới mốc lãi kế tiếp. |
 | 🥇 | **Hạng & đối thủ** | Đọc danh sách người chơi bên phải: bạn đang **Top mấy**, còn bao nhiêu máu, và **đoán sẽ gặp top mấy** ở vòng sau kèm % (ước tính theo luật không gặp lại đối thủ vừa đấu). |
 | ✨ | **Chọn thẻ lõi** | Lúc chọn lõi, Live đọc tên 3 thẻ và khuyên chọn thẻ hợp đội đang theo, nếu không có thì theo bậc S/A/B của MetaTFT. |
-| 🔨 | **Tự build đội hình** | Chọn tướng theo giá, ghép trang bị thường / Ánh Sáng / Tạo Tác / Ấn, tự xếp ô, lưu nhiều đội. Bấm *Theo đội này* là HUD và AI hướng dẫn theo đội của bạn (mượn lịch lên cấp, roll, lõi của đội meta gần giống nhất). |
+| 🔨 | **Tab Build** | Kéo tướng thả vào ô trên bàn cờ lục giác, kéo trang bị (thường / Ánh Sáng / Tạo Tác / Ấn) thả lên tướng, kéo tướng ra ngoài để bỏ, chọn lõi, lưu nhiều đội. Bấm *Theo đội này* là HUD và AI hướng dẫn theo đội của bạn (mượn lịch lên cấp, roll, lõi của đội meta gần giống nhất). |
 | 🏆 | **Thành tích thật** | Live tự ghi thắng/thua từng vòng và hạng cuối trận. HUD hiện tỉ lệ thắng ván này, hạng trung bình, % Top 4, số lần Top 1. |
 | 🎠 | **Vòng đi chợ** | Tới vòng 2-4, 3-4, 4-4… HUD chuyển sang chế độ đi chợ: đồ nên lấy theo thứ tự, tướng nên bắt; AI trả lời riêng cho lượt chọn. |
 | 🎮 | **Ván của bạn** | Nhập nhanh vòng, cấp, vàng, máu bằng nút ± và chạm ảnh tướng để đánh dấu Trên sàn / Hàng chờ / Shop (giữ lâu để đổi sao). Lời khuyên, HUD và AI cập nhật ngay. |

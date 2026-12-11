@@ -122,132 +122,140 @@ static UIButton *Pill(NSString *title, NSString *symbol, UIColor *color, id targ
     return b;
 }
 
-#pragma mark - Chọn trang bị
 
-@interface TFTItemPickerViewController : UIViewController
-@property (nonatomic, copy) void (^onDone)(NSArray<TFTMetaItem *> *items);
-- (instancetype)initWithUnit:(TFTMetaUnit *)unit;
+#pragma mark - Bàn cờ kéo thả
+
+// Bàn 4×7 ô lục giác (hàng 0 ở trên = hàng đầu). Tướng là ảnh cắt lục giác, có 3 ô đồ nhỏ.
+@interface TFTBuilderBoardView : UIView
+@property (nonatomic, copy) NSArray<TFTMetaUnit *> *units;
+- (CGPoint)centerOfCell:(NSInteger)cell;
+- (NSInteger)cellAtPoint:(CGPoint)p;            // -1 nếu ngoài bàn
+- (nullable TFTMetaUnit *)unitAtCell:(NSInteger)cell;
+@property (nonatomic) NSInteger highlightCell;  // ô đang được kéo tới
 @end
 
-@implementation TFTItemPickerViewController {
-    TFTMetaUnit *_unit;
-    NSMutableArray<TFTMetaItem *> *_picked;
-    UISegmentedControl *_seg;
-    TFTWrapView *_grid, *_current;
-    NSDictionary<NSString *, NSArray<TFTMetaItem *> *> *_catalog;
+@implementation TFTBuilderBoardView {
+    NSMutableArray<UIView *> *_unitViews;
 }
 
-- (instancetype)initWithUnit:(TFTMetaUnit *)unit {
-    if ((self = [super init])) {
-        _unit = unit;
-        _picked = [unit.items mutableCopy] ?: [NSMutableArray array];
-        _catalog = [TFTMetaStore.shared itemCatalog];
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        self.backgroundColor = [UIColor colorWithWhite:1 alpha:0.03];
+        self.layer.cornerRadius = 14;
+        self.contentMode = UIViewContentModeRedraw;
+        _highlightCell = -1;
+        _unitViews = [NSMutableArray array];
     }
     return self;
 }
 
-- (void)viewDidLoad {
-    [super viewDidLoad];
-    self.view.backgroundColor = BGColor();
-    self.title = [NSString stringWithFormat:TFTL(@"Trang bị · %@", @"Items · %@"), _unit.name];
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:TFTL(@"Xong", @"Done") style:UIBarButtonItemStyleDone target:self action:@selector(done)];
-    UIScrollView *sv = [UIScrollView new];
-    sv.translatesAutoresizingMaskIntoConstraints = NO;
-    [self.view addSubview:sv];
-    UIStackView *st = [UIStackView new];
-    st.axis = UILayoutConstraintAxisVertical;
-    st.spacing = 12;
-    st.translatesAutoresizingMaskIntoConstraints = NO;
-    [sv addSubview:st];
-    [NSLayoutConstraint activateConstraints:@[
-        [sv.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
-        [sv.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [sv.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [sv.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [st.topAnchor constraintEqualToAnchor:sv.contentLayoutGuide.topAnchor constant:12],
-        [st.bottomAnchor constraintEqualToAnchor:sv.contentLayoutGuide.bottomAnchor constant:-24],
-        [st.leadingAnchor constraintEqualToAnchor:sv.frameLayoutGuide.leadingAnchor constant:16],
-        [st.trailingAnchor constraintEqualToAnchor:sv.frameLayoutGuide.trailingAnchor constant:-16],
-    ]];
-    [st addArrangedSubview:Section(TFTL(@"Đang lắp (tối đa 3)", @"Equipped (max 3)"))];
-    _current = [TFTWrapView new];
-    _current.tileW = 58; _current.tileH = 78; _current.gap = 8;
-    [st addArrangedSubview:_current];
-    _seg = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Thường", @"Normal"), TFTL(@"Ánh Sáng", @"Radiant"), TFTL(@"Tạo Tác", @"Artifact"), TFTL(@"Ấn", @"Emblem")]];
-    _seg.selectedSegmentIndex = 0;
-    [_seg addTarget:self action:@selector(reloadGrid) forControlEvents:UIControlEventValueChanged];
-    [st addArrangedSubview:_seg];
-    _grid = [TFTWrapView new];
-    _grid.tileW = 58; _grid.tileH = 78; _grid.gap = 8;
-    [st addArrangedSubview:_grid];
-    [self reloadCurrent];
-    [self reloadGrid];
-    [TFTMetaStore.shared ensureLookup:^{
-        self->_catalog = [TFTMetaStore.shared itemCatalog];
-        [self reloadGrid];
-    }];
+- (CGFloat)hexW { return self.bounds.size.width / 7.6; }
+- (CGFloat)hexH { return [self hexW] * 1.1547; }
+
+- (CGPoint)centerOfCell:(NSInteger)cell {
+    NSInteger r = cell / 7, c = cell % 7;
+    CGFloat w = [self hexW], h = [self hexH];
+    CGFloat ox = (self.bounds.size.width - w * 7.5) / 2;
+    return CGPointMake(ox + w * (c + 0.5 + (r % 2 ? 0.5 : 0)), h * 0.55 + r * h * 0.76);
 }
 
-- (NSArray<TFTMetaItem *> *)currentList {
-    NSArray *keys = @[@"normal", @"radiant", @"artifact", @"emblem"];
-    return _catalog[keys[MAX(0, _seg.selectedSegmentIndex)]] ?: @[];
+- (CGSize)intrinsicContentSize {
+    CGFloat W = self.bounds.size.width > 0 ? self.bounds.size.width : 340;
+    CGFloat h = W / 7.6 * 1.1547;
+    return CGSizeMake(UIViewNoIntrinsicMetric, h * 1.1 + 3 * h * 0.76);
 }
 
-- (void)reloadCurrent {
-    for (UIView *v in _current.subviews) [v removeFromSuperview];
-    if (!_picked.count) {
-        UILabel *l = [UILabel new];
-        l.text = TFTL(@"Chưa lắp đồ", @"No items");
-        l.font = TFTRoundedFont(13, UIFontWeightRegular);
-        l.textColor = UIColor.secondaryLabelColor;
-        [_current addSubview:l];
+- (void)layoutSubviews { [super layoutSubviews]; [self invalidateIntrinsicContentSize]; [self rebuildUnits]; [self setNeedsDisplay]; }
+
+static UIBezierPath *HexPath(CGPoint c, CGFloat r) {
+    UIBezierPath *p = [UIBezierPath bezierPath];
+    for (int k = 0; k < 6; k++) {
+        CGFloat a = M_PI / 180.0 * (60 * k - 90);
+        CGPoint pt = CGPointMake(c.x + r * cos(a), c.y + r * sin(a));
+        if (k == 0) [p moveToPoint:pt]; else [p addLineToPoint:pt];
     }
-    for (TFTMetaItem *it in _picked) {
-        TFTPickTile *t = [[TFTPickTile alloc] initWithURL:it.imageURL title:it.name border:[UIColor colorWithRed:0.98 green:0.82 blue:0.36 alpha:1] side:58];
-        t.key = it.key;
-        [t addTarget:self action:@selector(removeTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [_current addSubview:t];
+    [p closePath];
+    return p;
+}
+
+- (void)drawRect:(CGRect)rect {
+    CGFloat r = [self hexH] / 2 * 0.94;
+    for (NSInteger i = 0; i < 28; i++) {
+        UIBezierPath *p = HexPath([self centerOfCell:i], r);
+        BOOL hi = i == _highlightCell;
+        [(hi ? [UIColor colorWithRed:0.98 green:0.82 blue:0.36 alpha:0.30] : [UIColor colorWithWhite:1 alpha:i < 14 ? 0.06 : 0.04]) setFill];
+        [p fill];
+        [(hi ? [UIColor colorWithRed:0.98 green:0.82 blue:0.36 alpha:1] : [UIColor colorWithWhite:1 alpha:0.12]) setStroke];
+        p.lineWidth = hi ? 2 : 1;
+        [p stroke];
     }
-    [_current setNeedsLayout];
-    [_current invalidateIntrinsicContentSize];
 }
 
-- (void)reloadGrid {
-    for (UIView *v in _grid.subviews) [v removeFromSuperview];
-    NSArray *list = [self currentList];
-    if (!list.count) {
-        UILabel *l = [UILabel new];
-        l.text = TFTL(@"Đang tải danh sách trang bị…", @"Loading items…");
-        l.numberOfLines = 0;
-        l.font = TFTRoundedFont(13, UIFontWeightRegular);
-        l.textColor = UIColor.secondaryLabelColor;
-        [_grid addSubview:l];
+- (void)setHighlightCell:(NSInteger)c { if (c != _highlightCell) { _highlightCell = c; [self setNeedsDisplay]; } }
+
+- (void)setUnits:(NSArray<TFTMetaUnit *> *)units { _units = [units copy]; [self rebuildUnits]; }
+
+- (void)rebuildUnits {
+    for (UIView *v in _unitViews) [v removeFromSuperview];
+    [_unitViews removeAllObjects];
+    if (self.bounds.size.width <= 0) return;
+    CGFloat r = [self hexH] / 2 * 0.94;
+    for (TFTMetaUnit *u in _units) {
+        if (u.pos < 0 || u.pos > 27) continue;
+        CGPoint c = [self centerOfCell:u.pos];
+        UIView *holder = [[UIView alloc] initWithFrame:CGRectMake(c.x - r, c.y - r, 2 * r, 2 * r)];
+        holder.userInteractionEnabled = NO;
+        UIImageView *iv = [[UIImageView alloc] initWithFrame:holder.bounds];
+        iv.contentMode = UIViewContentModeScaleAspectFill;
+        CAShapeLayer *mask = [CAShapeLayer layer];
+        mask.path = HexPath(CGPointMake(r, r), r).CGPath;
+        iv.layer.mask = mask;
+        [TFTImageLoader loadURL:u.imageURL into:iv];
+        [holder addSubview:iv];
+        CAShapeLayer *border = [CAShapeLayer layer];
+        border.path = HexPath(CGPointMake(r, r), r - 1).CGPath;
+        border.fillColor = UIColor.clearColor.CGColor;
+        border.strokeColor = TFTCostColor(u.cost).CGColor;
+        border.lineWidth = 2.5;
+        [holder.layer addSublayer:border];
+        UILabel *name = [[UILabel alloc] initWithFrame:CGRectMake(-6, 2 * r - 13, 2 * r + 12, 13)];
+        name.text = u.name;
+        name.font = TFTRoundedFont(MAX(8, r * 0.3), UIFontWeightBold);
+        name.textColor = UIColor.whiteColor;
+        name.textAlignment = NSTextAlignmentCenter;
+        name.shadowColor = UIColor.blackColor;
+        name.shadowOffset = CGSizeMake(0, 1);
+        name.adjustsFontSizeToFitWidth = YES;
+        [holder addSubview:name];
+        CGFloat isz = MAX(10, r * 0.46);
+        for (NSUInteger k = 0; k < MIN(3, u.items.count); k++) {
+            UIImageView *it = [[UIImageView alloc] initWithFrame:CGRectMake(r - 1.5 * isz + k * isz, -isz * 0.35, isz - 1, isz - 1)];
+            it.layer.cornerRadius = 3;
+            it.layer.borderWidth = 0.8;
+            it.layer.borderColor = [UIColor colorWithWhite:0 alpha:0.7].CGColor;
+            it.clipsToBounds = YES;
+            [TFTImageLoader loadURL:u.items[k].imageURL into:it];
+            [holder addSubview:it];
+        }
+        [self addSubview:holder];
+        [_unitViews addObject:holder];
     }
-    for (TFTMetaItem *it in list) {
-        TFTPickTile *t = [[TFTPickTile alloc] initWithURL:it.imageURL title:it.name border:[UIColor colorWithWhite:1 alpha:0.12] side:58];
-        t.key = it.key;
-        [t addTarget:self action:@selector(itemTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [_grid addSubview:t];
+}
+
+- (NSInteger)cellAtPoint:(CGPoint)p {
+    if (!CGRectContainsPoint(CGRectInset(self.bounds, -6, -6), p)) return -1;
+    NSInteger best = -1; CGFloat bd = CGFLOAT_MAX;
+    for (NSInteger i = 0; i < 28; i++) {
+        CGPoint c = [self centerOfCell:i];
+        CGFloat d = hypot(c.x - p.x, c.y - p.y);
+        if (d < bd) { bd = d; best = i; }
     }
-    [_grid setNeedsLayout];
-    [_grid invalidateIntrinsicContentSize];
+    return bd <= [self hexW] * 0.75 ? best : -1;
 }
 
-- (void)itemTapped:(TFTPickTile *)t {
-    if (_picked.count >= 3) { [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeWarning]; return; }
-    for (TFTMetaItem *it in [self currentList]) if ([it.key isEqualToString:t.key]) { [_picked addObject:it]; break; }
-    [[UISelectionFeedbackGenerator new] selectionChanged];
-    [self reloadCurrent];
-}
-
-- (void)removeTapped:(TFTPickTile *)t {
-    for (NSUInteger i = 0; i < _picked.count; i++) if ([_picked[i].key isEqualToString:t.key]) { [_picked removeObjectAtIndex:i]; break; }
-    [self reloadCurrent];
-}
-
-- (void)done {
-    if (self.onDone) self.onDone(_picked);
-    [self.navigationController popViewControllerAnimated:YES];
+- (TFTMetaUnit *)unitAtCell:(NSInteger)cell {
+    for (TFTMetaUnit *u in _units) if (u.pos == cell) return u;
+    return nil;
 }
 @end
 
@@ -434,21 +442,26 @@ static NSInteger TierRank(NSString *t) {
 }
 @end
 
-#pragma mark - Tự build đội hình
+#pragma mark - Tự build đội hình (kéo thả)
 
 @implementation TFTCompBuilderViewController {
     NSString *_compId;
     UITextField *_nameField;
     NSMutableArray<TFTMetaUnit *> *_team;
-    TFTHexBoardView *_board;
-    TFTWrapView *_teamGrid, *_champGrid;
-    UISegmentedControl *_costSeg;
-    UITextField *_search;
+    NSMutableArray<NSDictionary *> *_augs;
+    TFTBuilderBoardView *_board;
     UILabel *_teamTitle;
-    UIScrollView *_savedRow;
-    UIStackView *_savedStack;
-    NSMutableArray<NSDictionary *> *_augs;   // @{name, key}
     UIButton *_augButton;
+    UIScrollView *_savedRow, *_scroll;
+    UIStackView *_savedStack;
+    UISegmentedControl *_paletteSeg, *_costSeg, *_itemSeg;
+    UITextField *_search;
+    TFTWrapView *_palette;
+    // kéo thả
+    UIView *_dragView;
+    NSString *_dragKind;      // "champ" | "item" | "unit"
+    NSString *_dragKey;
+    TFTMetaUnit *_dragUnit;
 }
 
 - (instancetype)initWithComp:(TFTMetaComp *)comp {
@@ -459,9 +472,10 @@ static NSInteger TierRank(NSString *t) {
         _augs = [NSMutableArray array];
         for (NSUInteger i = 0; i < comp.augments.count; i++)
             [_augs addObject:@{@"name": comp.augments[i], @"key": i < comp.augmentKeys.count ? comp.augmentKeys[i] : @""}];
-        self.title = TFTL(@"Tự build đội hình", @"Build your comp");
         _nameField = [UITextField new];
         _nameField.text = comp.name.length ? comp.name : TFTL(@"Đội của tôi", @"My comp");
+        self.title = TFTL(@"Tự build đội hình", @"Build your comp");
+        [self fixPositions];
     }
     return self;
 }
@@ -469,35 +483,35 @@ static NSInteger TierRank(NSString *t) {
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.view.backgroundColor = BGColor();
-    if (self.navigationController.viewControllers.firstObject == self)
+    if (self.navigationController.viewControllers.firstObject == self && self.navigationController.presentingViewController)
         self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(close)];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:[UIImage systemImageNamed:@"plus.square.on.square"] style:UIBarButtonItemStylePlain target:self action:@selector(newComp)];
 
-    UIScrollView *sv = [UIScrollView new];
-    sv.translatesAutoresizingMaskIntoConstraints = NO;
-    sv.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
-    [self.view addSubview:sv];
+    _scroll = [UIScrollView new];
+    _scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    _scroll.keyboardDismissMode = UIScrollViewKeyboardDismissModeOnDrag;
+    _scroll.delaysContentTouches = NO;
+    [self.view addSubview:_scroll];
     UIStackView *st = [UIStackView new];
     st.axis = UILayoutConstraintAxisVertical;
     st.spacing = 12;
     st.translatesAutoresizingMaskIntoConstraints = NO;
-    [sv addSubview:st];
+    [_scroll addSubview:st];
     [NSLayoutConstraint activateConstraints:@[
-        [sv.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
-        [sv.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
-        [sv.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
-        [sv.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
-        [st.topAnchor constraintEqualToAnchor:sv.contentLayoutGuide.topAnchor constant:12],
-        [st.bottomAnchor constraintEqualToAnchor:sv.contentLayoutGuide.bottomAnchor constant:-30],
-        [st.leadingAnchor constraintEqualToAnchor:sv.frameLayoutGuide.leadingAnchor constant:16],
-        [st.trailingAnchor constraintEqualToAnchor:sv.frameLayoutGuide.trailingAnchor constant:-16],
+        [_scroll.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor],
+        [_scroll.bottomAnchor constraintEqualToAnchor:self.view.bottomAnchor],
+        [_scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor],
+        [_scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
+        [st.topAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.topAnchor constant:12],
+        [st.bottomAnchor constraintEqualToAnchor:_scroll.contentLayoutGuide.bottomAnchor constant:-30],
+        [st.leadingAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.leadingAnchor constant:14],
+        [st.trailingAnchor constraintEqualToAnchor:_scroll.frameLayoutGuide.trailingAnchor constant:-14],
     ]];
 
     // Đội đã lưu
-    [st addArrangedSubview:Section(TFTL(@"Đội đã lưu", @"Saved comps"))];
     _savedRow = [UIScrollView new];
     _savedRow.showsHorizontalScrollIndicator = NO;
-    [_savedRow.heightAnchor constraintEqualToConstant:44].active = YES;
+    [_savedRow.heightAnchor constraintEqualToConstant:40].active = YES;
     _savedStack = [UIStackView new];
     _savedStack.spacing = 8;
     _savedStack.translatesAutoresizingMaskIntoConstraints = NO;
@@ -511,7 +525,6 @@ static NSInteger TierRank(NSString *t) {
     ]];
     [st addArrangedSubview:_savedRow];
 
-    // Tên đội
     _nameField.font = TFTRoundedFont(18, UIFontWeightBold);
     _nameField.textColor = UIColor.whiteColor;
     _nameField.backgroundColor = [UIColor colorWithWhite:1 alpha:0.06];
@@ -521,32 +534,28 @@ static NSInteger TierRank(NSString *t) {
     _nameField.placeholder = TFTL(@"Tên đội", @"Comp name");
     _nameField.returnKeyType = UIReturnKeyDone;
     [_nameField addTarget:_nameField action:@selector(resignFirstResponder) forControlEvents:UIControlEventEditingDidEndOnExit];
-    [_nameField.heightAnchor constraintEqualToConstant:48].active = YES;
+    [_nameField.heightAnchor constraintEqualToConstant:46].active = YES;
     [st addArrangedSubview:_nameField];
 
-    // Bàn cờ + đội
-    _board = [TFTHexBoardView new];
-    _board.backgroundColor = [UIColor colorWithWhite:1 alpha:0.03];
-    _board.layer.cornerRadius = 12;
-    [_board.heightAnchor constraintEqualToAnchor:_board.widthAnchor multiplier:0.62].active = YES;
-    [st addArrangedSubview:_board];
     _teamTitle = Section(@"");
     [st addArrangedSubview:_teamTitle];
+    _board = [TFTBuilderBoardView new];
+    UITapGestureRecognizer *tap = [[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(boardTapped:)];
+    [_board addGestureRecognizer:tap];
+    UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(boardDrag:)];
+    lp.minimumPressDuration = 0.18;
+    [_board addGestureRecognizer:lp];
+    [st addArrangedSubview:_board];
     UILabel *hint = [UILabel new];
-    hint.text = TFTL(@"Chạm tướng trong đội để ghép trang bị · giữ lâu để bỏ khỏi đội", @"Tap a unit to add items · long-press to remove");
+    hint.text = TFTL(@"Giữ rồi kéo tướng / trang bị thả vào ô · kéo tướng ra ngoài bàn để bỏ · chạm tướng để gỡ đồ hoặc xoá",
+                     @"Hold and drag champions / items onto the board · drag a unit off the board to remove · tap a unit to remove items or the unit");
     hint.font = TFTRoundedFont(12, UIFontWeightRegular);
     hint.textColor = UIColor.secondaryLabelColor;
     hint.numberOfLines = 0;
     [st addArrangedSubview:hint];
-    _teamGrid = [TFTWrapView new];
-    _teamGrid.tileW = 60; _teamGrid.tileH = 80; _teamGrid.gap = 8;
-    [st addArrangedSubview:_teamGrid];
 
-    [st addArrangedSubview:Section(TFTL(@"Lõi", @"Augments"))];
     _augButton = Pill(@"", @"sparkles", [UIColor colorWithWhite:1 alpha:0.10], self, @selector(pickAugs));
     [st addArrangedSubview:_augButton];
-    [self refreshAugButton];
-
     UIStackView *actions = [[UIStackView alloc] initWithArrangedSubviews:@[
         Pill(TFTL(@"Lưu", @"Save"), @"square.and.arrow.down.fill", [UIColor colorWithRed:0.25 green:0.45 blue:0.95 alpha:1], self, @selector(save)),
         Pill(TFTL(@"Theo đội này", @"Follow"), @"sparkle", [UIColor colorWithRed:0.55 green:0.35 blue:0.95 alpha:1], self, @selector(follow)),
@@ -554,12 +563,16 @@ static NSInteger TierRank(NSString *t) {
     actions.distribution = UIStackViewDistributionFillEqually;
     actions.spacing = 10;
     [st addArrangedSubview:actions];
-    [st setCustomSpacing:22 afterView:actions];
+    [st setCustomSpacing:20 afterView:actions];
 
-    // Chọn tướng
-    [st addArrangedSubview:Section(TFTL(@"Chọn tướng", @"Pick champions"))];
+    // Bảng chọn: Tướng / Trang bị
+    _paletteSeg = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Tướng", @"Champions"), TFTL(@"Trang bị", @"Items")]];
+    _paletteSeg.selectedSegmentIndex = 0;
+    [_paletteSeg addTarget:self action:@selector(paletteModeChanged) forControlEvents:UIControlEventValueChanged];
+    [_paletteSeg.heightAnchor constraintEqualToConstant:38].active = YES;
+    [st addArrangedSubview:_paletteSeg];
     _search = [UITextField new];
-    _search.placeholder = TFTL(@"Tìm tướng…", @"Search champions…");
+    _search.placeholder = TFTL(@"Tìm…", @"Search…");
     _search.font = TFTRoundedFont(15, UIFontWeightRegular);
     _search.textColor = UIColor.whiteColor;
     _search.backgroundColor = [UIColor colorWithWhite:1 alpha:0.06];
@@ -567,28 +580,48 @@ static NSInteger TierRank(NSString *t) {
     _search.leftView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 10, 10)];
     _search.leftViewMode = UITextFieldViewModeAlways;
     _search.clearButtonMode = UITextFieldViewModeWhileEditing;
-    [_search addTarget:self action:@selector(reloadChamps) forControlEvents:UIControlEventEditingChanged];
-    [_search.heightAnchor constraintEqualToConstant:40].active = YES;
+    [_search addTarget:self action:@selector(reloadPalette) forControlEvents:UIControlEventEditingChanged];
+    [_search.heightAnchor constraintEqualToConstant:38].active = YES;
     [st addArrangedSubview:_search];
     _costSeg = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Tất cả", @"All"), @"1", @"2", @"3", @"4", @"5"]];
     _costSeg.selectedSegmentIndex = 0;
-    [_costSeg addTarget:self action:@selector(reloadChamps) forControlEvents:UIControlEventValueChanged];
+    [_costSeg addTarget:self action:@selector(reloadPalette) forControlEvents:UIControlEventValueChanged];
     [st addArrangedSubview:_costSeg];
-    _champGrid = [TFTWrapView new];
-    _champGrid.tileW = 56; _champGrid.tileH = 76; _champGrid.gap = 8;
-    [st addArrangedSubview:_champGrid];
+    _itemSeg = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Thường", @"Normal"), TFTL(@"Ánh Sáng", @"Radiant"), TFTL(@"Tạo Tác", @"Artifact"), TFTL(@"Ấn", @"Emblem")]];
+    _itemSeg.selectedSegmentIndex = 0;
+    _itemSeg.hidden = YES;
+    [_itemSeg addTarget:self action:@selector(reloadPalette) forControlEvents:UIControlEventValueChanged];
+    [st addArrangedSubview:_itemSeg];
+    _palette = [TFTWrapView new];
+    _palette.tileW = 56; _palette.tileH = 76; _palette.gap = 8;
+    [st addArrangedSubview:_palette];
 
+    [self refreshAugButton];
     [self reloadSaved];
     [self reloadTeam];
-    [self reloadChamps];
-    [TFTMetaStore.shared ensureLookup:^{ [self reloadChamps]; }];
+    [self reloadPalette];
+    [TFTMetaStore.shared ensureLookup:^{ [self reloadPalette]; }];
 }
+
+- (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
+
+- (void)newComp {
+    _compId = [@"custom:" stringByAppendingString:NSUUID.UUID.UUIDString];
+    _nameField.text = TFTL(@"Đội của tôi", @"My comp");
+    [_team removeAllObjects];
+    [_augs removeAllObjects];
+    [self refreshAugButton];
+    [self reloadSaved];
+    [self reloadTeam];
+}
+
+#pragma mark Lõi
 
 - (void)refreshAugButton {
     UIButtonConfiguration *c = _augButton.configuration;
     NSMutableArray *n = [NSMutableArray array];
     for (NSDictionary *a in _augs) [n addObject:a[@"name"]];
-    c.title = n.count ? [n componentsJoinedByString:@" · "] : TFTL(@"Chọn lõi cho đội (tuỳ chọn)", @"Pick augments (optional)");
+    c.title = n.count ? [NSString stringWithFormat:TFTL(@"Lõi: %@", @"Augments: %@"), [n componentsJoinedByString:@" · "]] : TFTL(@"Chọn lõi cho đội (tuỳ chọn)", @"Pick augments (optional)");
     c.titleLineBreakMode = NSLineBreakByTruncatingTail;
     _augButton.configuration = c;
 }
@@ -603,18 +636,6 @@ static NSInteger TierRank(NSString *t) {
         [me refreshAugButton];
     };
     [self.navigationController pushViewController:ap animated:YES];
-}
-
-- (void)close { [self dismissViewControllerAnimated:YES completion:nil]; }
-
-- (void)newComp {
-    _compId = [@"custom:" stringByAppendingString:NSUUID.UUID.UUIDString];
-    _nameField.text = TFTL(@"Đội của tôi", @"My comp");
-    [_team removeAllObjects];
-    [_augs removeAllObjects];
-    [self refreshAugButton];
-    [self reloadTeam];
-    [self reloadChamps];
 }
 
 #pragma mark Đội đã lưu
@@ -640,10 +661,8 @@ static NSInteger TierRank(NSString *t) {
                 TFTMetaComp *x = [TFTMetaStore.shared compWithId:cid];
                 if (x) [w loadComp:x];
             }],
-            [UIAction actionWithTitle:TFTL(@"Xoá", @"Delete") image:[UIImage systemImageNamed:@"trash"] identifier:nil handler:^(UIAction *a) {
-                [TFTMetaStore.shared deleteCustomComp:cid];
-                [w reloadSaved];
-            }],
+            [UIAction actionWithTitle:TFTL(@"Xoá", @"Delete") image:[UIImage systemImageNamed:@"trash"] identifier:nil
+                              handler:^(UIAction *a) { [TFTMetaStore.shared deleteCustomComp:cid]; [w reloadSaved]; }],
         ]];
         b.showsMenuAsPrimaryAction = YES;
         [_savedStack addArrangedSubview:b];
@@ -658,134 +677,272 @@ static NSInteger TierRank(NSString *t) {
     [_augs removeAllObjects];
     for (NSUInteger i = 0; i < c.augments.count; i++)
         [_augs addObject:@{@"name": c.augments[i], @"key": i < c.augmentKeys.count ? c.augmentKeys[i] : @""}];
+    [self fixPositions];
     [self refreshAugButton];
     [self reloadSaved];
     [self reloadTeam];
-    [self reloadChamps];
 }
 
-#pragma mark Đội
+#pragma mark Đội trên bàn
 
-// Xếp ô tự động: tank/đấu sĩ hàng đầu, sát thủ 2 góc hàng cuối, carry hàng cuối.
-- (void)autoPosition {
-    NSArray *front = @[@3, @2, @4, @1, @5, @0, @6], *back = @[@24, @23, @25, @22, @26], *corners = @[@21, @27], *mid = @[@10, @9, @11, @8, @12, @7, @13];
+// Tướng chưa có ô (đội cũ) → đặt vào ô trống theo vai trò.
+- (void)fixPositions {
     NSMutableSet *used = [NSMutableSet set];
-    NSNumber *(^take)(NSArray *) = ^NSNumber *(NSArray *order) {
-        for (NSNumber *n in order) if (![used containsObject:n]) { [used addObject:n]; return n; }
-        return nil;
-    };
+    for (TFTMetaUnit *u in _team) if (u.pos >= 0 && u.pos <= 27 && ![used containsObject:@(u.pos)]) [used addObject:@(u.pos)]; else u.pos = -1;
     for (TFTMetaUnit *u in _team) {
-        NSString *r = u.role ?: @"";
-        NSNumber *p = nil;
-        if ([r isEqualToString:@"tank"] || [r isEqualToString:@"fighter"]) p = take(front) ?: take(mid);
-        else if ([r isEqualToString:@"assassin"]) p = take(corners) ?: take(back) ?: take(mid);
-        else p = take(back) ?: take(corners) ?: take(mid);
-        if (!p) p = take(front) ?: take(mid) ?: @(-1);
-        u.pos = p.integerValue;
+        if (u.pos >= 0) continue;
+        BOOL front = [u.role isEqualToString:@"tank"] || [u.role isEqualToString:@"fighter"];
+        NSArray *order = front ? @[@3, @2, @4, @1, @5, @0, @6, @10, @9, @11] : @[@24, @23, @25, @22, @26, @21, @27, @17, @16, @18];
+        for (NSNumber *n in order) if (![used containsObject:n]) { u.pos = n.integerValue; [used addObject:n]; break; }
+        if (u.pos < 0) for (NSInteger i = 0; i < 28; i++) if (![used containsObject:@(i)]) { u.pos = i; [used addObject:@(i)]; break; }
     }
 }
 
 - (void)reloadTeam {
-    [self autoPosition];
     _board.units = _team;
-    [_board setNeedsDisplay];
     NSInteger cost = 0;
     for (TFTMetaUnit *u in _team) cost += u.cost;
-    _teamTitle.text = [NSString stringWithFormat:TFTL(@"Đội của bạn · %lu/10 tướng · %ld vàng", @"Your team · %lu/10 · %ld gold"), (unsigned long)_team.count, (long)cost];
-    for (UIView *v in _teamGrid.subviews) [v removeFromSuperview];
-    for (TFTMetaUnit *u in _team) {
-        TFTPickTile *t = [[TFTPickTile alloc] initWithURL:u.imageURL title:u.name border:TFTCostColor(u.cost) side:60];
-        t.key = u.key;
-        [t setItems:u.items ?: @[]];
-        [t addTarget:self action:@selector(teamTapped:) forControlEvents:UIControlEventTouchUpInside];
-        UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(teamLongPress:)];
-        [t addGestureRecognizer:lp];
-        [_teamGrid addSubview:t];
-    }
-    [_teamGrid setNeedsLayout];
-    [_teamGrid invalidateIntrinsicContentSize];
+    _teamTitle.text = [NSString stringWithFormat:TFTL(@"Bàn cờ · %lu/10 tướng · %ld vàng", @"Board · %lu/10 · %ld gold"), (unsigned long)_team.count, (long)cost];
+    if (_paletteSeg.selectedSegmentIndex == 0) [self reloadPalette];
 }
 
-- (TFTMetaUnit *)teamUnit:(NSString *)key {
-    for (TFTMetaUnit *u in _team) if ([u.key isEqualToString:key]) return u;
+- (NSInteger)firstFreeCellFor:(NSString *)role {
+    BOOL front = [role isEqualToString:@"tank"] || [role isEqualToString:@"fighter"];
+    NSArray *order = front ? @[@3, @2, @4, @1, @5, @0, @6, @10, @9, @11, @8, @12] : @[@24, @23, @25, @22, @26, @21, @27, @17, @16, @18, @15, @19];
+    for (NSNumber *n in order) if (![_board unitAtCell:n.integerValue]) return n.integerValue;
+    for (NSInteger i = 0; i < 28; i++) if (![_board unitAtCell:i]) return i;
+    return -1;
+}
+
+- (TFTMetaUnit *)makeUnit:(NSString *)key {
+    for (NSDictionary *c in [TFTMetaStore.shared allChampions]) {
+        if (![c[@"key"] isEqualToString:key]) continue;
+        TFTMetaUnit *u = [TFTMetaUnit new];
+        u.key = c[@"key"]; u.name = c[@"name"]; u.cost = [c[@"cost"] integerValue];
+        u.star = 2; u.role = c[@"role"] ?: @""; u.unlock = @""; u.items = @[];
+        u.imageURL = [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/champions/%@.png", u.key.lowercaseString];
+        return u;
+    }
     return nil;
 }
 
-- (void)teamTapped:(TFTPickTile *)t {
-    TFTMetaUnit *u = [self teamUnit:t.key];
-    if (!u) return;
-    TFTItemPickerViewController *ip = [[TFTItemPickerViewController alloc] initWithUnit:u];
-    __weak typeof(self) w = self;
-    ip.onDone = ^(NSArray<TFTMetaItem *> *items) { u.items = items; [w reloadTeam]; };
-    [self.navigationController pushViewController:ip animated:YES];
+- (TFTMetaUnit *)teamUnit:(NSString *)key { for (TFTMetaUnit *u in _team) if ([u.key isEqualToString:key]) return u; return nil; }
+
+- (TFTMetaItem *)itemForKey:(NSString *)key {
+    NSDictionary *cat = [TFTMetaStore.shared itemCatalog];
+    for (NSString *k in cat) for (TFTMetaItem *it in cat[k]) if ([it.key isEqualToString:key]) return it;
+    return nil;
 }
 
-- (void)teamLongPress:(UILongPressGestureRecognizer *)g {
-    if (g.state != UIGestureRecognizerStateBegan) return;
-    TFTPickTile *t = (TFTPickTile *)g.view;
-    TFTMetaUnit *u = [self teamUnit:t.key];
-    if (u) [_team removeObject:u];
+// Đặt tướng (mới hoặc đang có) vào ô; ô có người thì đổi chỗ.
+- (void)placeChamp:(NSString *)key atCell:(NSInteger)cell {
+    TFTMetaUnit *u = [self teamUnit:key];
+    if (!u) {
+        if (_team.count >= 10) { [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeWarning]; return; }
+        u = [self makeUnit:key];
+        if (!u) return;
+        u.pos = -1;
+        [_team addObject:u];
+    }
+    if (cell < 0) cell = [self firstFreeCellFor:u.role];
+    TFTMetaUnit *occ = [_board unitAtCell:cell];
+    if (occ && occ != u) occ.pos = u.pos >= 0 ? u.pos : [self firstFreeCellFor:occ.role];
+    u.pos = cell;
     [[UIImpactFeedbackGenerator new] impactOccurred];
     [self reloadTeam];
-    [self reloadChamps];
 }
 
-#pragma mark Chọn tướng
-
-- (void)reloadChamps {
-    for (UIView *v in _champGrid.subviews) [v removeFromSuperview];
-    NSArray *all = [TFTMetaStore.shared allChampions];
-    NSString *q = _search.text.lowercaseString ?: @"";
-    NSInteger cost = _costSeg.selectedSegmentIndex;
-    NSArray *sorted = [all sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
-        NSComparisonResult r = [a[@"cost"] compare:b[@"cost"]];
-        return r != NSOrderedSame ? r : [a[@"name"] localizedCompare:b[@"name"]];
-    }];
-    if (!sorted.count) {
-        UILabel *l = [UILabel new];
-        l.text = TFTL(@"Đang tải danh sách tướng… (cần mạng lần đầu)", @"Loading champions… (needs internet the first time)");
-        l.numberOfLines = 0;
-        l.font = TFTRoundedFont(13, UIFontWeightRegular);
-        l.textColor = UIColor.secondaryLabelColor;
-        [_champGrid addSubview:l];
-    }
-    for (NSDictionary *c in sorted) {
-        if (cost > 0 && [c[@"cost"] integerValue] != cost) continue;
-        if (q.length && ![[c[@"name"] lowercaseString] containsString:q]) continue;
-        NSString *url = [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/champions/%@.png", [c[@"key"] lowercaseString]];
-        TFTPickTile *t = [[TFTPickTile alloc] initWithURL:url title:c[@"name"] border:TFTCostColor([c[@"cost"] integerValue]) side:56];
-        t.key = c[@"key"];
-        t.picked = [self teamUnit:c[@"key"]] != nil;
-        [t addTarget:self action:@selector(champTapped:) forControlEvents:UIControlEventTouchUpInside];
-        [_champGrid addSubview:t];
-    }
-    [_champGrid setNeedsLayout];
-    [_champGrid invalidateIntrinsicContentSize];
+- (void)giveItem:(NSString *)key toCell:(NSInteger)cell {
+    TFTMetaUnit *u = [_board unitAtCell:cell];
+    TFTMetaItem *it = [self itemForKey:key];
+    if (!u || !it) return;
+    if (u.items.count >= 3) { [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeWarning]; return; }
+    u.items = [(u.items ?: @[]) arrayByAddingObject:it];
+    [[UIImpactFeedbackGenerator new] impactOccurred];
+    [self reloadTeam];
 }
 
-- (void)champTapped:(TFTPickTile *)t {
+- (void)boardTapped:(UITapGestureRecognizer *)g {
+    NSInteger cell = [_board cellAtPoint:[g locationInView:_board]];
+    TFTMetaUnit *u = cell >= 0 ? [_board unitAtCell:cell] : nil;
+    if (!u) return;
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:u.name message:TFTL(@"Kéo trang bị từ bảng bên dưới thả lên tướng để lắp đồ.", @"Drag items from below onto the unit to equip.") preferredStyle:UIAlertControllerStyleActionSheet];
+    for (TFTMetaItem *it in u.items) {
+        [ac addAction:[UIAlertAction actionWithTitle:[NSString stringWithFormat:TFTL(@"Gỡ %@", @"Remove %@"), it.name] style:UIAlertActionStyleDefault handler:^(UIAlertAction *a) {
+            NSMutableArray *m = [u.items mutableCopy];
+            [m removeObject:it];
+            u.items = m;
+            [self reloadTeam];
+        }]];
+    }
+    [ac addAction:[UIAlertAction actionWithTitle:TFTL(@"Bỏ tướng khỏi đội", @"Remove from team") style:UIAlertActionStyleDestructive handler:^(UIAlertAction *a) {
+        [self->_team removeObject:u];
+        [self reloadTeam];
+    }]];
+    [ac addAction:[UIAlertAction actionWithTitle:TFTL(@"Đóng", @"Close") style:UIAlertActionStyleCancel handler:nil]];
+    ac.popoverPresentationController.sourceView = _board;
+    ac.popoverPresentationController.sourceRect = (CGRect){[_board centerOfCell:cell], CGSizeMake(1, 1)};
+    [self presentViewController:ac animated:YES completion:nil];
+}
+
+#pragma mark Kéo thả
+
+- (void)beginDragWithImage:(NSString *)url kind:(NSString *)kind key:(NSString *)key unit:(TFTMetaUnit *)unit at:(CGPoint)p {
+    _dragKind = kind; _dragKey = key; _dragUnit = unit;
+    CGFloat side = [kind isEqualToString:@"item"] ? 44 : 58;
+    _dragView = [[UIView alloc] initWithFrame:CGRectMake(0, 0, side, side)];
+    _dragView.userInteractionEnabled = NO;
+    UIImageView *iv = [[UIImageView alloc] initWithFrame:_dragView.bounds];
+    iv.contentMode = UIViewContentModeScaleAspectFill;
+    iv.layer.cornerRadius = side / 4;
+    iv.clipsToBounds = YES;
+    iv.layer.borderWidth = 2;
+    iv.layer.borderColor = [UIColor colorWithRed:0.98 green:0.82 blue:0.36 alpha:1].CGColor;
+    [TFTImageLoader loadURL:url into:iv];
+    [_dragView addSubview:iv];
+    _dragView.layer.shadowColor = UIColor.blackColor.CGColor;
+    _dragView.layer.shadowOpacity = 0.5;
+    _dragView.layer.shadowRadius = 8;
+    _dragView.center = CGPointMake(p.x, p.y - side * 0.6);
+    _dragView.transform = CGAffineTransformMakeScale(0.6, 0.6);
+    [self.view addSubview:_dragView];
+    [UIView animateWithDuration:0.15 animations:^{ self->_dragView.transform = CGAffineTransformMakeScale(1.1, 1.1); }];
+    _scroll.scrollEnabled = NO;
+    [[UIImpactFeedbackGenerator new] impactOccurred];
+}
+
+- (void)moveDragTo:(CGPoint)p {
+    _dragView.center = CGPointMake(p.x, p.y - _dragView.bounds.size.height * 0.6);
+    CGPoint bp = [self.view convertPoint:_dragView.center toView:_board];
+    _board.highlightCell = [_board cellAtPoint:bp];
+}
+
+- (void)endDragAt:(CGPoint)p cancelled:(BOOL)cancelled {
+    _scroll.scrollEnabled = YES;
+    CGPoint bp = [self.view convertPoint:_dragView.center toView:_board];
+    NSInteger cell = cancelled ? -1 : [_board cellAtPoint:bp];
+    _board.highlightCell = -1;
+    UIView *dv = _dragView;
+    _dragView = nil;
+    [UIView animateWithDuration:0.15 animations:^{ dv.alpha = 0; dv.transform = CGAffineTransformMakeScale(0.5, 0.5); } completion:^(BOOL f) { [dv removeFromSuperview]; }];
+    if (cancelled) return;
+    if ([_dragKind isEqualToString:@"champ"]) { if (cell >= 0) [self placeChamp:_dragKey atCell:cell]; }
+    else if ([_dragKind isEqualToString:@"item"]) { if (cell >= 0) [self giveItem:_dragKey toCell:cell]; }
+    else if ([_dragKind isEqualToString:@"unit"] && _dragUnit) {
+        if (cell >= 0) [self placeChamp:_dragUnit.key atCell:cell];
+        else { [_team removeObject:_dragUnit]; [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeSuccess]; [self reloadTeam]; }   // thả ra ngoài bàn = bỏ
+    }
+    _dragUnit = nil;
+}
+
+- (void)boardDrag:(UILongPressGestureRecognizer *)g {
+    CGPoint p = [g locationInView:self.view];
+    if (g.state == UIGestureRecognizerStateBegan) {
+        NSInteger cell = [_board cellAtPoint:[g locationInView:_board]];
+        TFTMetaUnit *u = cell >= 0 ? [_board unitAtCell:cell] : nil;
+        if (!u) { g.enabled = NO; g.enabled = YES; return; }
+        [self beginDragWithImage:u.imageURL kind:@"unit" key:u.key unit:u at:p];
+    } else if (!_dragView) {
+        return;
+    } else if (g.state == UIGestureRecognizerStateChanged) {
+        [self moveDragTo:p];
+    } else {
+        [self endDragAt:p cancelled:g.state == UIGestureRecognizerStateCancelled];
+    }
+}
+
+- (void)paletteDrag:(UILongPressGestureRecognizer *)g {
+    TFTPickTile *t = (TFTPickTile *)g.view;
+    CGPoint p = [g locationInView:self.view];
+    BOOL items = _paletteSeg.selectedSegmentIndex == 1;
+    if (g.state == UIGestureRecognizerStateBegan) {
+        NSString *url = items ? [self itemForKey:t.key].imageURL : [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/champions/%@.png", t.key.lowercaseString];
+        [self beginDragWithImage:url kind:items ? @"item" : @"champ" key:t.key unit:nil at:p];
+    } else if (!_dragView) {
+        return;
+    } else if (g.state == UIGestureRecognizerStateChanged) {
+        [self moveDragTo:p];
+    } else {
+        [self endDragAt:p cancelled:g.state == UIGestureRecognizerStateCancelled];
+    }
+}
+
+// Chạm nhanh vào tướng ở bảng chọn: thêm vào ô trống (hoặc bỏ nếu đã có).
+- (void)paletteTapped:(TFTPickTile *)t {
+    if (_paletteSeg.selectedSegmentIndex == 1) {
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:nil message:TFTL(@"Giữ và kéo trang bị thả lên tướng trên bàn cờ.", @"Hold and drag the item onto a unit on the board.") preferredStyle:UIAlertControllerStyleAlert];
+        [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
+        [self presentViewController:a animated:YES completion:nil];
+        return;
+    }
     TFTMetaUnit *have = [self teamUnit:t.key];
-    if (have) { [_team removeObject:have]; }
-    else {
-        if (_team.count >= 10) { [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeWarning]; return; }
-        for (NSDictionary *c in [TFTMetaStore.shared allChampions]) {
-            if (![c[@"key"] isEqualToString:t.key]) continue;
-            TFTMetaUnit *u = [TFTMetaUnit new];
-            u.key = c[@"key"];
-            u.name = c[@"name"];
-            u.cost = [c[@"cost"] integerValue];
-            u.star = 2;
-            u.role = c[@"role"] ?: @"";
-            u.unlock = @"";
-            u.items = @[];
-            u.imageURL = [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/champions/%@.png", u.key.lowercaseString];
-            [_team addObject:u];
-            break;
+    if (have) { [_team removeObject:have]; [[UISelectionFeedbackGenerator new] selectionChanged]; [self reloadTeam]; return; }
+    [self placeChamp:t.key atCell:-1];
+}
+
+#pragma mark Bảng chọn
+
+- (void)paletteModeChanged {
+    BOOL items = _paletteSeg.selectedSegmentIndex == 1;
+    _costSeg.hidden = items;
+    _itemSeg.hidden = !items;
+    _search.text = @"";
+    _palette.tileW = items ? 52 : 56;
+    _palette.tileH = items ? 72 : 76;
+    [self reloadPalette];
+}
+
+- (void)reloadPalette {
+    for (UIView *v in _palette.subviews) [v removeFromSuperview];
+    NSString *q = _search.text.lowercaseString ?: @"";
+    BOOL items = _paletteSeg.selectedSegmentIndex == 1;
+    NSUInteger shown = 0;
+    if (items) {
+        NSArray *keys = @[@"normal", @"radiant", @"artifact", @"emblem"];
+        for (TFTMetaItem *it in [TFTMetaStore.shared itemCatalog][keys[MAX(0, _itemSeg.selectedSegmentIndex)]]) {
+            if (q.length && ![it.name.lowercaseString containsString:q]) continue;
+            TFTPickTile *t = [[TFTPickTile alloc] initWithURL:it.imageURL title:it.name border:[UIColor colorWithWhite:1 alpha:0.15] side:52];
+            t.key = it.key;
+            [self wireTile:t];
+            [_palette addSubview:t];
+            shown++;
+        }
+    } else {
+        NSInteger cost = _costSeg.selectedSegmentIndex;
+        NSArray *sorted = [[TFTMetaStore.shared allChampions] sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
+            NSComparisonResult r = [a[@"cost"] compare:b[@"cost"]];
+            return r != NSOrderedSame ? r : [a[@"name"] localizedCompare:b[@"name"]];
+        }];
+        for (NSDictionary *c in sorted) {
+            if (cost > 0 && [c[@"cost"] integerValue] != cost) continue;
+            if (q.length && ![[c[@"name"] lowercaseString] containsString:q]) continue;
+            NSString *url = [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/champions/%@.png", [c[@"key"] lowercaseString]];
+            TFTPickTile *t = [[TFTPickTile alloc] initWithURL:url title:c[@"name"] border:TFTCostColor([c[@"cost"] integerValue]) side:56];
+            t.key = c[@"key"];
+            t.picked = [self teamUnit:c[@"key"]] != nil;
+            [self wireTile:t];
+            [_palette addSubview:t];
+            shown++;
         }
     }
-    [[UISelectionFeedbackGenerator new] selectionChanged];
-    t.picked = [self teamUnit:t.key] != nil;
-    [self reloadTeam];
+    if (!shown) {
+        UILabel *l = [UILabel new];
+        l.text = TFTL(@"Đang tải dữ liệu… (cần mạng lần đầu)", @"Loading data… (needs internet the first time)");
+        l.font = TFTRoundedFont(13, UIFontWeightRegular);
+        l.textColor = UIColor.secondaryLabelColor;
+        l.numberOfLines = 0;
+        [_palette addSubview:l];
+    }
+    [_palette setNeedsLayout];
+    [_palette invalidateIntrinsicContentSize];
+}
+
+- (void)wireTile:(TFTPickTile *)t {
+    [t addTarget:self action:@selector(paletteTapped:) forControlEvents:UIControlEventTouchUpInside];
+    UILongPressGestureRecognizer *lp = [[UILongPressGestureRecognizer alloc] initWithTarget:self action:@selector(paletteDrag:)];
+    lp.minimumPressDuration = 0.25;
+    lp.cancelsTouchesInView = YES;
+    [t addGestureRecognizer:lp];
 }
 
 #pragma mark Lưu / theo
@@ -796,25 +953,21 @@ static NSInteger TierRank(NSString *t) {
     c.source = @"custom";
     NSString *name = [_nameField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     c.name = name.length ? name : TFTL(@"Đội của tôi", @"My comp");
-    c.tier = @"";
-    c.levelling = @"";
-    c.tag = TFTL(@"Tự build", @"Custom");
+    c.tier = @""; c.levelling = @""; c.tag = TFTL(@"Tự build", @"Custom");
     NSInteger cost = 0;
     for (TFTMetaUnit *u in _team) cost += u.cost;
     c.cost = cost;
     c.units = [_team copy];
     NSMutableArray *an = [NSMutableArray array], *ak = [NSMutableArray array];
     for (NSDictionary *a in _augs) { [an addObject:a[@"name"] ?: @""]; [ak addObject:a[@"key"] ?: @""]; }
-    c.augments = an;
-    c.augmentKeys = ak;
-    c.traits = @[];
+    c.augments = an; c.augmentKeys = ak; c.traits = @[];
     return c;
 }
 
 - (BOOL)save {
     if (_team.count < 3) {
         UIAlertController *a = [UIAlertController alertControllerWithTitle:TFTL(@"Chưa đủ tướng", @"Not enough units")
-                                                                   message:TFTL(@"Chọn ít nhất 3 tướng cho đội.", @"Pick at least 3 champions.")
+                                                                   message:TFTL(@"Đặt ít nhất 3 tướng lên bàn cờ.", @"Place at least 3 champions on the board.")
                                                             preferredStyle:UIAlertControllerStyleAlert];
         [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
         [self presentViewController:a animated:YES completion:nil];
@@ -826,13 +979,17 @@ static NSInteger TierRank(NSString *t) {
     return YES;
 }
 
-- (void)follow {
-    if (![self save]) return;
-    [self followComp:[self buildComp]];
-}
+- (void)follow { if ([self save]) [self followComp:[self buildComp]]; }
 
 - (void)followComp:(TFTMetaComp *)c {
     [NSNotificationCenter.defaultCenter postNotificationName:TFTFollowCompNotification object:c];
-    [self dismissViewControllerAnimated:YES completion:nil];
+    if (self.presentingViewController) [self dismissViewControllerAnimated:YES completion:nil];
+    else if (self.tabBarController) self.tabBarController.selectedIndex = 1;   // sang tab HD & AI để xem hướng dẫn
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self reloadSaved];
+    [TFTMetaStore.shared ensureLookup:^{ [self reloadPalette]; }];
 }
 @end
