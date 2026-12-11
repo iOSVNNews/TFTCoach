@@ -296,6 +296,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     NSString *_lastAIKey;        // đội + cấp + trạng thái lần AI tự chạy gần nhất
     NSTimer *_autoAITimer;
     TFTGenJob *_currentJob;
+    BOOL _autoPiPTried;
     BOOL _autoAI;
     BOOL _autoAIRunning;
     UIButton *_autoAIButton;
@@ -335,7 +336,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
             _compIndex = tft_comp_find_by_id([ud stringForKey:@"selectedCompId"].UTF8String);
         }
         _alertsEnabled = ([ud objectForKey:@"alertsEnabled"] != nil) ? [ud boolForKey:@"alertsEnabled"] : YES;
-        _autoAI = ([ud objectForKey:@"autoAI"] != nil) ? [ud boolForKey:@"autoAI"] : YES;
+        _autoAI = YES;   // chỉ còn chế độ tự động (đã bỏ nhập thủ công)
         atomic_store(&_stop, false);
 
         tft_predictor_init(&_predictor);
@@ -540,6 +541,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     [_aiSeg.heightAnchor constraintEqualToConstant:44].active = YES;
     [_aiSeg addTarget:self action:@selector(aiModeChanged) forControlEvents:UIControlEventValueChanged];
     [_stack addArrangedSubview:_aiSeg];
+    _aiSeg.hidden = YES;
 
     // Tự động: AI tự hỏi theo đội + cấp + ván, hiện câu trả lời mới nhất.
     _autoBox = [UIStackView new];
@@ -581,11 +583,16 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     [bar sizeToFit];
     _input.inputAccessoryView = bar;
     [_stack addArrangedSubview:_input];
-    [_stack addArrangedSubview:[self rowOf:@[
+    UIStackView *inputTools = [self rowOf:@[
         [self smallButton:TFTL(@"Mẫu", @"Template") icon:@"doc.text.fill" action:@selector(resetTemplate)],
         [self smallButton:TFTL(@"Dán", @"Paste") icon:@"doc.on.clipboard.fill" action:@selector(pasteInput)],
         [self smallButton:TFTL(@"Xoá", @"Clear") icon:@"trash.fill" action:@selector(clearInput)],
-    ]]];
+    ]];
+    [_stack addArrangedSubview:inputTools];
+    // Đã bỏ nhập thủ công: ô ván chỉ còn là dữ liệu ẩn, do Live và bảng "Ván của bạn" tự điền.
+    _inputLabel.hidden = YES;
+    _input.hidden = YES;
+    inputTools.hidden = YES;
 
     UIButtonConfiguration *ac = [UIButtonConfiguration filledButtonConfiguration];
     ac.cornerStyle = UIButtonConfigurationCornerStyleLarge;
@@ -627,7 +634,9 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     [self showSelectedComp];
     [self applyAIMode];
     [self rebuildModeMenu];
+    if (_mode != TFTModePlan) { _mode = TFTModePlan; [self rebuildModeMenu]; }
     [self loadInputForMode];
+    _input.text = [_statePanel stateTextWithComp:_selectedComp];   // ván lấy từ bảng/Live, không nhập tay
     [self applyFonts];
     [self updateAskButton];
     [self refreshHUDFromState];
@@ -1311,6 +1320,11 @@ static bool OnPiece(const char *utf8, void *user) {
     NSInteger g = st[@"gold"] ? [st[@"gold"] integerValue] : -1;
     NSInteger l = st[@"level"] ? [st[@"level"] integerValue] : -1;
     [_statePanel applyScreenRound:r gold:g level:l];
+    // Vừa bắt đầu Live trong app → tự bật HUD nổi để khi sang game vẫn thấy hướng dẫn.
+    if (!_pip.isActive && !_autoPiPTried && UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
+        _autoPiPTried = YES;
+        if ([_pip startPiPWithError:nil]) [self updatePiPButton:YES];
+    }
 }
 
 - (void)quickStateChanged {
@@ -1397,6 +1411,17 @@ static bool OnPiece(const char *utf8, void *user) {
         if (t4 > 0) [f addObject:[NSString stringWithFormat:TFTL(@"Top4 ~%.0f%%", @"Top 4 ~%.0f%%"), t4 * 100]];
     }
     m.footer = [f componentsJoinedByString:@" · "];
+    // Ván thật cho hàng chip; bỏ tên đội để HUD thoáng hơn.
+    m.title = @"";
+    m.round = _parsed.valid ? [NSString stringWithFormat:@"%d-%d", _parsed.stage_major, _parsed.stage_minor] : _statePanel.round;
+    m.gold = _parsed.valid ? _parsed.gold : _statePanel.gold;
+    m.level = _parsed.valid && _parsed.level > 0 ? _parsed.level : _statePanel.level;
+    m.previewLevel = (_hudLevel > 0 && _hudLevel != m.level) ? _hudLevel : 0;
+    m.live = [TFTScreenLink shared].live;
+    if (!_selectedComp) m.alert = TFTL(@"Chưa chọn đội — mở app chọn đội meta", @"No comp yet — open the app to pick one");
+    // Chỉ giữ 1 mốc kế tiếp + 1 gợi ý mua/bán cho đỡ rối.
+    if (shortAdv.count > 2) [shortAdv removeObjectsInRange:NSMakeRange(2, shortAdv.count - 2)];
+    m.metaLine = [shortAdv componentsJoinedByString:@" · "];
     return m;
 }
 
@@ -1507,7 +1532,8 @@ static bool OnPiece(const char *utf8, void *user) {
 
 // Ẩn/hiện các phần theo chế độ để màn hình gọn.
 - (void)applyAIMode {
-    BOOL autoMode = _autoAI;
+    _autoAI = YES;
+    BOOL autoMode = YES;
     [UIView animateWithDuration:0.3 animations:^{
         self->_autoBox.alpha = autoMode ? 1 : 0;
         self->_manualResult.alpha = autoMode ? 0 : 1;
@@ -1519,6 +1545,8 @@ static bool OnPiece(const char *utf8, void *user) {
     _askButton.hidden = autoMode;
     _manualResult.hidden = autoMode;
     _inputHeight.constant = autoMode ? 120 : 200;
+    _inputLabel.hidden = YES;
+    _input.hidden = YES;
     _inputLabel.text = autoMode ? TFTL(@"Ván hiện tại (tuỳ chọn — giúp AI và gợi ý mua/bán chính xác hơn):", @"Current game (optional — makes AI and buy/sell tips more accurate):")
                                 : TFTL(@"Trạng thái ván (sửa theo ván của bạn):", @"Game state (edit to match your game):");
     [self updateAutoBox];

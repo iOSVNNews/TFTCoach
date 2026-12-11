@@ -24,6 +24,12 @@ extern NSString *_Nullable TFTGlobalInputText;  // toàn bộ khung nhập (shop
 @property (nonatomic, copy) NSString *decision;
 @property (nonatomic, copy) NSString *metaLine;
 @property (nonatomic, copy) NSString *footer;
+// Ván thật (từ Live / bảng Ván của bạn)
+@property (nonatomic, copy, nullable) NSString *round;   // "3-2"
+@property (nonatomic) NSInteger gold;                    // -1 = chưa biết
+@property (nonatomic) NSInteger level;                   // cấp thật
+@property (nonatomic) NSInteger previewLevel;            // 0 = không xem cấp khác
+@property (nonatomic) BOOL live;
 @end
 
 // Thẻ HUD vẽ tay (giống hệt khung PiP). Dùng làm nguồn cho Picture-in-Picture.

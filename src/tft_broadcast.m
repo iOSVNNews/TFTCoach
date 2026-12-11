@@ -7,6 +7,7 @@
 #import <Vision/Vision.h>
 #import <CoreMedia/CoreMedia.h>
 #import <ImageIO/ImageIO.h>
+#import <CoreImage/CoreImage.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -57,12 +58,11 @@ static const uint16_t kTFTLinkPort = 47823;
     });
 }
 
-static VNRecognizeTextRequest *MakeRequest(CGRect roi) {
+static VNRecognizeTextRequest *MakeRequest(void) {
     VNRecognizeTextRequest *r = [VNRecognizeTextRequest new];
     r.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
     r.usesLanguageCorrection = NO;
-    r.regionOfInterest = roi;      // toạ độ chuẩn hoá, gốc dưới-trái
-    r.minimumTextHeight = 0.02;
+    r.minimumTextHeight = 0.015;
     return r;
 }
 
@@ -70,15 +70,35 @@ static NSString *Fold(NSString *s) {
     return [[s stringByFoldingWithOptions:NSDiacriticInsensitiveSearch | NSCaseInsensitiveSearch locale:nil] lowercaseString];
 }
 
-- (void)readFrame:(CVPixelBufferRef)px orientation:(CGImagePropertyOrientation)ori {
-    // Vùng trên (vòng đấu) và vùng dưới (vàng, cấp). Toạ độ theo ảnh đã xoay đúng chiều.
-    CGRect topROI = CGRectMake(0.25, 0.78, 0.50, 0.22);
-    CGRect botROI = CGRectMake(0.0, 0.0, 1.0, 0.42);
-    VNRecognizeTextRequest *top = MakeRequest(topROI), *bot = MakeRequest(botROI);
-    VNImageRequestHandler *h = [[VNImageRequestHandler alloc] initWithCVPixelBuffer:px orientation:ori options:@{}];
-    if (![h performRequests:@[top, bot] error:nil]) return;
+// Một vùng ảnh đã xoay đúng chiều và thu nhỏ (extension chỉ được dùng ~50MB RAM).
+static CGImageRef CropScaled(CIImage *img, CIContext *ctx, CGRect norm, CGFloat maxW) CF_RETURNS_RETAINED {
+    CGRect e = img.extent;
+    CGRect r = CGRectMake(e.origin.x + norm.origin.x * e.size.width, e.origin.y + norm.origin.y * e.size.height,
+                          norm.size.width * e.size.width, norm.size.height * e.size.height);
+    CIImage *c = [img imageByCroppingToRect:r];
+    CGFloat sc = MIN(1.0, maxW / r.size.width);
+    c = [c imageByApplyingTransform:CGAffineTransformMakeScale(sc, sc)];
+    return [ctx createCGImage:c fromRect:c.extent];
+}
 
-    NSRegularExpression *roundRe = [NSRegularExpression regularExpressionWithPattern:@"^\\s*([1-7])\\s*[-–—]\\s*([1-7])\\s*$" options:0 error:nil];
+- (void)readFrame:(CVPixelBufferRef)px orientation:(CGImagePropertyOrientation)ori {
+    static CIContext *ctx;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ ctx = [CIContext contextWithOptions:@{kCIContextCacheIntermediates: @NO, kCIContextUseSoftwareRenderer: @NO}]; });
+    CIImage *img = [[CIImage imageWithCVPixelBuffer:px] imageByApplyingCGOrientation:ori];
+    img = [img imageByApplyingTransform:CGAffineTransformMakeTranslation(-img.extent.origin.x, -img.extent.origin.y)];
+    // Vùng trên (vòng đấu) và vùng dưới (vàng, cấp). Toạ độ chuẩn hoá, gốc dưới-trái.
+    CGRect topROI = CGRectMake(0.15, 0.70, 0.70, 0.30);
+    CGRect botROI = CGRectMake(0.0, 0.0, 1.0, 0.45);
+    CGImageRef topImg = CropScaled(img, ctx, topROI, 1100);
+    CGImageRef botImg = CropScaled(img, ctx, botROI, 1400);
+    VNRecognizeTextRequest *top = MakeRequest(), *bot = MakeRequest();
+    if (topImg) [[[VNImageRequestHandler alloc] initWithCGImage:topImg options:@{}] performRequests:@[top] error:nil];
+    if (botImg) [[[VNImageRequestHandler alloc] initWithCGImage:botImg options:@{}] performRequests:@[bot] error:nil];
+    if (topImg) CGImageRelease(topImg);
+    if (botImg) CGImageRelease(botImg);
+
+    NSRegularExpression *roundRe = [NSRegularExpression regularExpressionWithPattern:@"(?:^|[^0-9])([1-7])\\s*[-–—]\\s*([1-7])(?:[^0-9]|$)" options:0 error:nil];
     NSRegularExpression *levelRe = [NSRegularExpression regularExpressionWithPattern:@"(cap|lv\\.?|lvl|level)\\s*:?\\s*(\\d{1,2})" options:0 error:nil];
     NSRegularExpression *numRe = [NSRegularExpression regularExpressionWithPattern:@"^\\s*(\\d{1,3})\\s*$" options:0 error:nil];
 
@@ -113,7 +133,7 @@ static NSString *Fold(NSString *s) {
         CGRect bb = ob.boundingBox;   // chuẩn hoá theo ROI
         CGFloat cx = botROI.origin.x + (bb.origin.x + bb.size.width / 2) * botROI.size.width;
         CGFloat hgt = bb.size.height * botROI.size.height;
-        if (cx < 0.28 || cx > 0.72) continue;
+        if (cx < 0.22 || cx > 0.78) continue;
         NSInteger g = [[t.string substringWithRange:[nm rangeAtIndex:1]] integerValue];
         if (g > 300) continue;
         if (hgt > goldH) { goldH = hgt; gold = g; }

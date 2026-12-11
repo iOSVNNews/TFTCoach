@@ -456,40 +456,66 @@ static void DrawText(NSString *s, CGRect r, UIFont *f, UIColor *c, NSTextAlignme
     [a drawWithRect:r options:NSStringDrawingUsesLineFragmentOrigin | NSStringDrawingTruncatesLastVisibleLine context:nil];
 }
 
+static CGFloat DrawChip(NSString *text, CGFloat x, CGFloat y, CGFloat hgt, UIFont *f, UIColor *fg, UIColor *bg) {
+    CGFloat tw = ceil([text sizeWithAttributes:@{NSFontAttributeName: f}].width);
+    CGFloat padX = hgt * 0.38;
+    CGRect r = CGRectMake(x, y, tw + 2 * padX, hgt);
+    [bg setFill];
+    [[UIBezierPath bezierPathWithRoundedRect:r cornerRadius:hgt * 0.32] fill];
+    [text drawAtPoint:CGPointMake(x + padX, y + (hgt - f.lineHeight) / 2) withAttributes:@{NSFontAttributeName: f, NSForegroundColorAttributeName: fg}];
+    return r.size.width;
+}
+
+// HUD gọn: hàng chip Vòng · Vàng · Cấp (ván thật) → 1 dòng việc cần làm → bàn cờ → mốc kế tiếp → AI.
 static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     CGFloat w = bounds.size.width, h = bounds.size.height;
     [[UIColor colorWithRed:0.05 green:0.07 blue:0.11 alpha:1] setFill];
     [[UIBezierPath bezierPathWithRect:bounds] fill];
     CGFloat p = MAX(8, w * 0.03);
-    CGFloat fs = MAX(10, MIN(h / 15.5, w / 26));
-    UIFont *bold = TFTRoundedFont(fs, UIFontWeightBold);
-    UIFont *med = TFTRoundedFont(fs * 0.92, UIFontWeightSemibold);
-    UIFont *small = TFTRoundedFont(fs * 0.78, UIFontWeightMedium);
-    UIColor *gold = [UIColor colorWithRed:0.97 green:0.80 blue:0.36 alpha:1];
+    CGFloat fs = MAX(10, MIN(h / 14.5, w / 24));
+    UIFont *chipF = TFTRoundedFont(fs * 1.02, UIFontWeightBold);
+    UIFont *big = TFTRoundedFont(fs * 1.05, UIFontWeightBold);
+    UIFont *med = TFTRoundedFont(fs * 0.9, UIFontWeightSemibold);
+    UIColor *goldC = [UIColor colorWithRed:0.98 green:0.82 blue:0.36 alpha:1];
     UIColor *cyan = [UIColor colorWithRed:0.55 green:0.85 blue:1.0 alpha:1];
-    UIColor *dim = [UIColor colorWithRed:0.62 green:0.67 blue:0.75 alpha:1];
+    UIColor *chipBg = [UIColor colorWithWhite:1 alpha:0.09];
 
+    // Hàng 1: chip ván thật
     CGFloat y = p * 0.8;
-    CGFloat lineH = ceil(fs * 1.3);
-    NSString *lvl = m.levelText ?: @"";
-    if (pip) lvl = [NSString stringWithFormat:@"◀ %@ ▶", lvl];
-    CGFloat lvlW = MIN(w * 0.42, [lvl sizeWithAttributes:@{NSFontAttributeName: bold}].width + 4);
-    NSString *title = m.tier.length ? [NSString stringWithFormat:@"[%@] %@", m.tier, m.title ?: @""] : (m.title ?: @"");
-    DrawText(title, CGRectMake(p, y, w - 2 * p - lvlW - 6, lineH), bold, gold, NSTextAlignmentLeft, 1);
-    DrawText(lvl, CGRectMake(w - p - lvlW, y, lvlW, lineH), bold, cyan, NSTextAlignmentRight, 1);
-    y += lineH + 2;
+    CGFloat chipH = ceil(fs * 1.55);
+    CGFloat x = p, gap = fs * 0.4;
+    if (m.live) {
+        CGFloat d = fs * 0.5;
+        [[UIColor colorWithRed:0.35 green:0.9 blue:0.5 alpha:1] setFill];
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(x, y + (chipH - d) / 2, d, d)] fill];
+        x += d + gap;
+    }
+    NSString *roundT = [NSString stringWithFormat:@"%@ %@", TFTL(@"Vòng", @"Stage"), m.round.length ? m.round : @"?"];
+    x += DrawChip(roundT, x, y, chipH, chipF, UIColor.whiteColor, chipBg) + gap;
+    NSString *goldT = m.gold >= 0 ? [NSString stringWithFormat:TFTL(@"%ld vàng", @"%ld gold"), (long)m.gold] : TFTL(@"? vàng", @"? gold");
+    x += DrawChip(goldT, x, y, chipH, chipF, goldC, [goldC colorWithAlphaComponent:0.16]) + gap;
+    NSString *lvT = m.level > 0 ? [NSString stringWithFormat:@"Lv%ld", (long)m.level] : @"Lv?";
+    x += DrawChip(lvT, x, y, chipH, chipF, cyan, [cyan colorWithAlphaComponent:0.16]) + gap;
+    if (m.previewLevel > 0 || pip) {
+        NSInteger pv = m.previewLevel > 0 ? m.previewLevel : m.level;
+        NSString *pvT = pip ? [NSString stringWithFormat:@"◀ %@ Lv%ld ▶", TFTL(@"Xem", @"View"), (long)pv]
+                            : [NSString stringWithFormat:@"%@ Lv%ld", TFTL(@"Xem", @"View"), (long)pv];
+        UIFont *pf = TFTRoundedFont(fs * 0.85, UIFontWeightSemibold);
+        CGFloat pw = ceil([pvT sizeWithAttributes:@{NSFontAttributeName: pf}].width) + chipH * 0.76;
+        if (x + pw <= w - p) DrawChip(pvT, w - p - pw, y, chipH, pf, [UIColor colorWithWhite:0.75 alpha:1], [UIColor colorWithWhite:1 alpha:0.05]);
+    }
+    y += chipH + fs * 0.45;
 
+    // Hàng 2: việc cần làm ngay
+    CGFloat lineH = ceil(fs * 1.32);
     if (m.alert.length) {
-        DrawText(m.alert, CGRectMake(p, y, w - 2 * p, lineH), med, m.alertColor ?: UIColor.whiteColor, NSTextAlignmentLeft, 1);
-        y += lineH + 4;
+        DrawText(m.alert, CGRectMake(p, y, w - 2 * p, lineH), big, m.alertColor ?: UIColor.whiteColor, NSTextAlignmentLeft, 1);
+        y += lineH + fs * 0.2;
     }
 
-    CGFloat footerH = m.footer.length ? ceil(fs * 1.05) : 0;
-    NSInteger textLines = (m.metaLine.length ? 1 : 0) + (m.decision.length ? 1 : 0);
     CGFloat decisionH = m.decision.length ? lineH * 2 : 0;
     CGFloat metaH = m.metaLine.length ? lineH : 0;
-    (void)textLines;
-    CGFloat avail = h - y - footerH - decisionH - metaH - p * 0.6;
+    CGFloat avail = h - y - decisionH - metaH - p * 0.7;
     if (avail > 30) {
         TFTDrawHexBoard(m.units ?: @[], CGRectMake(p, y, w - 2 * p, avail));
         y += avail + 2;
@@ -498,11 +524,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
         DrawText(m.metaLine, CGRectMake(p, y, w - 2 * p, lineH), med, [UIColor colorWithRed:0.98 green:0.86 blue:0.5 alpha:1], NSTextAlignmentLeft, 1);
         y += lineH;
     }
-    if (m.decision.length) {
-        DrawText(m.decision, CGRectMake(p, y, w - 2 * p, decisionH), med, cyan, NSTextAlignmentLeft, 2);
-        y += decisionH;
-    }
-    if (m.footer.length) DrawText(m.footer, CGRectMake(p, h - footerH - p * 0.5, w - 2 * p, footerH), small, dim, NSTextAlignmentLeft, 1);
+    if (m.decision.length) DrawText(m.decision, CGRectMake(p, y, w - 2 * p, decisionH), med, cyan, NSTextAlignmentLeft, 2);
 }
 
 @interface TFTHUDCanvas : UIView
@@ -547,8 +569,8 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
 }
 
 - (void)setModel:(TFTHUDModel *)model {
-    NSString *oldKey = [NSString stringWithFormat:@"%@|%@|%@", _model.title, _model.levelText, _model.alert];
-    NSString *newKey = [NSString stringWithFormat:@"%@|%@|%@", model.title, model.levelText, model.alert];
+    NSString *oldKey = [NSString stringWithFormat:@"%@|%@|%ld|%ld|%@", _model.round, _model.levelText, (long)_model.level, (long)_model.previewLevel, _model.alert];
+    NSString *newKey = [NSString stringWithFormat:@"%@|%@|%ld|%ld|%@", model.round, model.levelText, (long)model.level, (long)model.previewLevel, model.alert];
     _model = model;
     if (![oldKey isEqualToString:newKey]) {
         CATransition *fade = [CATransition animation];

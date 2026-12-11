@@ -36,7 +36,7 @@
 | 🗓 | **Lộ trình theo vòng** | 1-1 → 5-4: đi chợ, chọn lõi, lên cấp, roll. HUD nhắc mốc kế tiếp. |
 | 🎠 | **Đi chợ ưu tiên** | Tách đồ của carry và tank ra đồ thành phần, xếp theo mức cần, ghi rõ dành cho ai. |
 | ✨ | **Lõi gợi ý** | Icon, tier và mô tả lõi hợp với đội. |
-| 🤖 | **AI trong máy** | 2 chế độ: **Tự động** (tự hỏi khi đổi cấp/đội/ván) và **Nhập thủ công**. Câu trả lời bám đội meta đang theo. |
+| 🤖 | **AI trong máy** | Tự động hỏi khi sang vòng mới, đổi cấp hoặc đổi đội (vòng, vàng, cấp lấy từ Live). Câu trả lời bám đội meta đang theo và hiện lên HUD. |
 | 🛒 | **Gợi ý mua bán** | Đọc shop, sàn, hàng chờ: mua gì, bán tướng ngoài đội nào, đưa ai lên sân, dồn đồ cho ai. |
 | 📡 | **Live đọc màn hình** | Bấm **Bắt đầu Live**, chọn *TFT Coach Live*. App đọc chữ trên màn hình game (vòng, vàng, cấp) bằng OCR của iOS và tự cập nhật HUD. Không sửa game, không đọc bộ nhớ game. |
 | 🎮 | **Ván của bạn** | Nhập nhanh vòng, cấp, vàng, máu bằng nút ± và chạm ảnh tướng để đánh dấu Trên sàn / Hàng chờ / Shop (giữ lâu để đổi sao). Lời khuyên, HUD và AI cập nhật ngay. |
@@ -74,7 +74,7 @@ Danh sách đội meta mới nhất. Kéo xuống để cập nhật, gõ tên t
 - **Ván của bạn:** chỉnh **Vòng / Cấp / Vàng / Máu** bằng nút ±, chọn **Trên sàn · Hàng chờ · Shop** rồi chạm ảnh tướng để đánh dấu, giữ lâu để đổi số sao. Vòng, vàng, cấp có thể tự điền bằng Live. Tướng trên sàn, hàng chờ và máu thì bạn chạm để nhập.
 - **Thẻ HUD:** đội, cấp + vòng lên cấp, lời khuyên kinh tế, bàn cờ, mốc kế tiếp, câu AI, rank/vàng/máu. Chạm để mở trang theo cấp.
 - **HUD nổi**, **Báo**, **Thắng / Thua / Ghi trận** (giúp model dự đoán top 4 học theo bạn).
-- **Hỏi AI:** chọn **Tự động** hoặc **Nhập thủ công**.
+- **Hỏi AI:** AI tự chạy, không cần gõ gì. Bấm **Hỏi lại ngay** nếu muốn hỏi lại.
 
 ### 4. Nút nổi ⬢
 Kéo đi đâu cũng được, tự bám mép. Chạm để mở ngay trang chi tiết của đội đang theo, đúng cấp hiện tại.
@@ -145,7 +145,7 @@ flowchart LR
 
 | File | Vai trò |
 |---|---|
-| `src/main.m` | Màn hình HUD & AI, tab, model, Hỏi AI tự động/thủ công |
+| `src/main.m` | Màn hình HUD & AI, tab, model, Hỏi AI tự động |
 | `src/tft_meta_store.m` | Tải, đọc, lưu meta từ lolchess.gg và MetaTFT; đội theo cấp, vị trí ô, đồ thành phần |
 | `src/tft_comp_views.m` | Thẻ đội, ô tướng, danh sách đội, icon và hiệu ứng |
 | `src/tft_coach_screen.m` | HUD vẽ tay, bàn cờ lục giác, trang chi tiết, lộ trình vòng, đi chợ, gợi ý mua bán, nút nổi |
@@ -180,7 +180,7 @@ flowchart LR
 - **Meta comps** in a mini lolchess.gg list: tiers, portraits, stars, items, placement stats.
 - **4×7 hex board** showing exactly where each unit goes, per level **Lv5–Lv10**, with timings and the main roll level.
 - **Round-by-round plan** (carousels, augments, level-ups, roll-downs) and **carousel priority** by component.
-- **On-device AI** in two modes, **Automatic** and **Manual**, grounded in the comp you follow, plus buy/sell/field tips read from your game state.
+- **On-device AI** that runs automatically (round, gold and level come from Live), grounded in the comp you follow, plus buy/sell/field tips read from your game state.
 - **Real-time economy** advice, a **floating HUD** (Picture in Picture) over the game, and a full **Vietnamese / English** UI.
 
 **Install:** download `TFTCoach-Lite.ipa` from [Releases](https://github.com/iOSVNNews/TFTCoach/releases/latest), sideload it (TrollStore, Sideloadly, ESign…), then tap **Download model (610 MB)** on first launch. Requires iOS 15+.

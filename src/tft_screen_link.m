@@ -156,7 +156,7 @@ static const uint16_t kTFTLinkPort = 47823;
         NSArray *seen = st[@"seen"];
         _seen.text = [seen isKindOfClass:NSArray.class] && seen.count ? [NSString stringWithFormat:@"OCR: %@", [seen componentsJoinedByString:@" | "]] : nil;
     } else {
-        _status.text = TFTL(@"Bấm nút, chọn \"TFT Coach Live\" → Bắt đầu phát, rồi mở game. App sẽ tự đọc vòng, vàng, cấp trên màn hình. Bật HUD nổi để xem gợi ý khi đang chơi.",
+        _status.text = TFTL(@"Bấm nút, chọn \"TFT Coach Live\" → Bắt đầu phát, rồi mở game. App tự đọc vòng, vàng, cấp và tự bật HUD nổi. Nếu đã phát mà dòng này không đổi thành \"Đọc được…\", nghĩa là app chưa nhận được hình từ Live.",
                             @"Tap, pick \"TFT Coach Live\" → Start Broadcast, then open the game. The app reads round, gold and level from the screen. Turn on Floating HUD to see tips while playing.");
         _seen.text = nil;
     }
