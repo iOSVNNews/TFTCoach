@@ -99,7 +99,7 @@ Kéo đi đâu cũng được, tự bám mép. Chạm để mở ngay trang chi 
 |---|---|---|
 | [lolchess.gg/meta](https://lolchess.gg/meta) | Đội đề xuất, vị trí xếp, trang bị, lõi | Khi mở app, khi quay lại app, mỗi 3 giờ |
 | [MetaTFT](https://www.metatft.com/comps) | Số liệu trận, đội theo cấp, vòng lên cấp, cấp roll, lõi theo tier | Như trên; chi tiết từng đội lưu 6 giờ |
-| [LLM_TFT](https://github.com/34306/LLM_TFT) | Model AI TFT-Qwen3-0.6B (GGUF) | Tải một lần |
+| [Release model](https://github.com/iOSVNNews/TFTCoach/releases/tag/model) | Model AI TFT-Qwen3-0.6B (GGUF) | Tải một lần |
 
 Dữ liệu được lưu lại trong máy, nên **không có mạng vẫn xem được** lần tải gần nhất.
 
@@ -168,7 +168,7 @@ TFT Coach © iOSVN. Dấu bản quyền được mã hoá trong app và tự ki�
 
 ## ✦ Ghi công
 
-- Model **TFT-Qwen3-0.6B**: [34306/LLM_TFT](https://github.com/34306/LLM_TFT) (Apache-2.0).
+- Model **TFT-Qwen3-0.6B** (Apache-2.0): tải ở [Release model](https://github.com/iOSVNNews/TFTCoach/releases/tag/model).
 - Suy luận: [ggml-org/llama.cpp](https://github.com/ggml-org/llama.cpp) (MIT).
 - Dữ liệu meta: [lolchess.gg](https://lolchess.gg) và [MetaTFT](https://www.metatft.com).
 - Font chữ: [Open Sans](https://github.com/googlefonts/opensans) (SIL Open Font License, kèm trong `assets/fonts/OFL.txt`).

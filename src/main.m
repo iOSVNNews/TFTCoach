@@ -21,12 +21,11 @@
 #import "tft_predictor.h"
 
 static NSString *const kModelFileName = @"tft-qwen3-0.6b-q8_0.gguf";
-// Thử lần lượt: bản sao trong Release của repo TFTCoach (tag "model"), rồi nguồn gốc 34306/LLM_TFT (Git LFS).
+// Model nằm trong Release "model" của repo github.com/iOSVNNews/TFTCoach.
 // Nguồn tải model. Đầu danh sách: file .gguf bất kỳ trong Release "model" của repo TFTCoach (tìm qua API lúc bấm tải).
 static NSArray<NSString *> *gModelURLs;
 static NSArray<NSString *> *ModelURLs(void) {
-    return gModelURLs ?: @[@"https://github.com/iOSVNNews/TFTCoach/releases/download/model/tft-qwen3-0.6b-q8_0.gguf",
-                           @"https://media.githubusercontent.com/media/34306/LLM_TFT/main/gguf/tft-qwen3-0.6b-q8_0.gguf"];
+    return gModelURLs ?: @[@"https://github.com/iOSVNNews/TFTCoach/releases/download/model/tft-qwen3-0.6b-q8_0.gguf"];
 }
 static const long long kModelBytes = 639447008LL;
 
@@ -2833,13 +2832,10 @@ static NSInteger RoundValue(NSString *r) {
 }
 
 - (void)attachBubbleToWindow:(UIWindow *)w {
-    if (!w) return;
-    if (!_bubble) {
-        _bubble = [TFTFloatingBubble new];
-        __weak typeof(self) weakSelf = self;
-        _bubble.onTap = ^{ [weakSelf openCoach]; };
-    }
-    [_bubble attachToWindow:w];
+    // Đã bỏ nút nổi tròn (mở trang meta + hỏi AI): trùng với tab Meta và HUD.
+    (void)w;
+    [_bubble removeFromSuperview];
+    _bubble = nil;
 }
 
 - (void)updatePiPButton:(BOOL)active {
@@ -2970,7 +2966,7 @@ static NSInteger RoundValue(NSString *r) {
 
 - (void)showInfo {
     UIAlertController *ac = [UIAlertController alertControllerWithTitle:@"TFT Coach"
-        message:TFTL(@"Model TFT-Qwen3-0.6B (TFT Set 19, patch 19.1) chạy hoàn toàn trên iPhone, không cần mạng.\n\n• Bấm “HUD nổi (PiP)” để ghim bảng tóm tắt nổi khi chuyển sang TFT.\n• Dùng “Thắng / Thua / Ghi trận” để huấn luyện model online dự đoán Top 4 & thắng vòng và theo dõi LP.\n• Hỗ trợ gắn provider hook dữ liệu game qua tft_hook_bridge.h.\n\nModel: github.com/34306/LLM_TFT (Apache-2.0). Dự án không chính thức, không liên quan Riot Games.", @"The TFT-Qwen3-0.6B model (TFT Set 19, patch 19.1) runs fully on your iPhone, no network needed.\n\n• Tap “Floating HUD” to pin a summary over TFT (Picture in Picture).\n• Tap the ✨ button for the level coach (Lv5–10, augments, items).\n• Use “Won / Lost / Log game” to train the top-4 predictor and track LP.\n\nModel: github.com/34306/LLM_TFT (Apache-2.0). Unofficial project, not affiliated with Riot Games.")
+        message:TFTL(@"Model TFT-Qwen3-0.6B (TFT Set 19, patch 19.1) chạy hoàn toàn trên iPhone, không cần mạng.\n\n• Bấm “HUD nổi (PiP)” để ghim bảng tóm tắt nổi khi chuyển sang TFT.\n• Dùng “Thắng / Thua / Ghi trận” để huấn luyện model online dự đoán Top 4 & thắng vòng và theo dõi LP.\n\nMã nguồn và model: github.com/iOSVNNews/TFTCoach (model TFT-Qwen3-0.6B, Apache-2.0). Dự án không chính thức, không liên quan Riot Games.", @"The TFT-Qwen3-0.6B model (TFT Set 19, patch 19.1) runs fully on your iPhone, no network needed.\n\n• Tap “Floating HUD” to pin a summary over TFT (Picture in Picture).\n• Use “Won / Lost / Log game” to train the top-4 predictor and track LP.\n\nSource and model: github.com/iOSVNNews/TFTCoach (TFT-Qwen3-0.6B model, Apache-2.0). Unofficial project, not affiliated with Riot Games.")
         preferredStyle:UIAlertControllerStyleAlert];
     [ac addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:ac animated:YES completion:nil];

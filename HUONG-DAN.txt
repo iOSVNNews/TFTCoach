@@ -1,4 +1,4 @@
-TFT COACH - app iPhone chạy model TFT-Qwen3-0.6B (github.com/34306/LLM_TFT)
+TFT COACH - app iPhone chạy model TFT-Qwen3-0.6B (github.com/iOSVNNews/TFTCoach)
 ==========================================================================
 
 CÀI ĐẶT
