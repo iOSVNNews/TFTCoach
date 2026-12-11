@@ -27,23 +27,47 @@ static NSMutableDictionary *KCQuery(NSString *account) {
               (__bridge id)kSecAttrAccount: account} mutableCopy];
 }
 
+// Bản sideload ký không có quyền Keychain thì SecItemAdd thất bại: khi đó cất key (đã xáo) trong NSUserDefaults.
+static NSString *Scramble(NSString *v) {
+    NSData *d = [v dataUsingEncoding:NSUTF8StringEncoding];
+    NSMutableData *m = [d mutableCopy];
+    uint8_t *b = m.mutableBytes;
+    const char *k = "iOSVN-TFTCoach";
+    for (NSUInteger i = 0; i < m.length; i++) b[i] ^= (uint8_t)k[i % 14];
+    return [m base64EncodedStringWithOptions:0];
+}
+static NSString *Unscramble(NSString *v) {
+    NSMutableData *m = [[NSData alloc] initWithBase64EncodedString:v ?: @"" options:0].mutableCopy;
+    if (!m.length) return nil;
+    uint8_t *b = m.mutableBytes;
+    const char *k = "iOSVN-TFTCoach";
+    for (NSUInteger i = 0; i < m.length; i++) b[i] ^= (uint8_t)k[i % 14];
+    return [[NSString alloc] initWithData:m encoding:NSUTF8StringEncoding];
+}
+
 static NSString *KCRead(NSString *account) {
     NSMutableDictionary *q = KCQuery(account);
     q[(__bridge id)kSecReturnData] = @YES;
     q[(__bridge id)kSecMatchLimit] = (__bridge id)kSecMatchLimitOne;
     CFTypeRef out = NULL;
-    if (SecItemCopyMatching((__bridge CFDictionaryRef)q, &out) != errSecSuccess || !out) return nil;
-    NSData *d = CFBridgingRelease(out);
-    return [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
+    if (SecItemCopyMatching((__bridge CFDictionaryRef)q, &out) == errSecSuccess && out) {
+        NSData *d = CFBridgingRelease(out);
+        NSString *v = [[NSString alloc] initWithData:d encoding:NSUTF8StringEncoding];
+        if (v.length) return v;
+    }
+    return Unscramble([NSUserDefaults.standardUserDefaults stringForKey:[@"aiK_" stringByAppendingString:account]]);
 }
 
 static void KCWrite(NSString *account, NSString *value) {
     NSMutableDictionary *q = KCQuery(account);
     SecItemDelete((__bridge CFDictionaryRef)q);
+    NSString *dk = [@"aiK_" stringByAppendingString:account];
+    [NSUserDefaults.standardUserDefaults removeObjectForKey:dk];
     if (!value.length) return;
     q[(__bridge id)kSecValueData] = [value dataUsingEncoding:NSUTF8StringEncoding];
     q[(__bridge id)kSecAttrAccessible] = (__bridge id)kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly;
-    SecItemAdd((__bridge CFDictionaryRef)q, NULL);
+    if (SecItemAdd((__bridge CFDictionaryRef)q, NULL) != errSecSuccess)
+        [NSUserDefaults.standardUserDefaults setObject:Scramble(value) forKey:dk];
 }
 
 #pragma mark Model ranking
@@ -124,9 +148,18 @@ static NSURLSession *Session(void) {
     return s;
 }
 
+static void SendJSONT(NSString *method, NSString *url, NSDictionary *headers, NSDictionary *body, NSTimeInterval timeout,
+                      void (^done)(NSInteger status, id json, NSString *err));
 static void SendJSON(NSString *method, NSString *url, NSDictionary *headers, NSDictionary *body,
                      void (^done)(NSInteger status, id json, NSString *err)) {
-    NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:[NSURL URLWithString:url]];
+    SendJSONT(method, url, headers, body, 60, done);
+}
+static void SendJSONT(NSString *method, NSString *url, NSDictionary *headers, NSDictionary *body, NSTimeInterval timeout,
+                      void (^done)(NSInteger status, id json, NSString *err)) {
+    NSURL *u = [NSURL URLWithString:url];
+    if (!u.host.length) { dispatch_async(dispatch_get_main_queue(), ^{ done(0, nil, TFTL(@"Địa chỉ không hợp lệ.", @"Invalid URL.")); }); return; }
+    NSMutableURLRequest *r = [NSMutableURLRequest requestWithURL:u];
+    r.timeoutInterval = timeout;
     r.HTTPMethod = method;
     [headers enumerateKeysAndObjectsUsingBlock:^(NSString *k, NSString *v, BOOL *stop) { [r setValue:v forHTTPHeaderField:k]; }];
     if (body) {
@@ -165,6 +198,7 @@ static NSString *Enc(NSString *s) {
 }
 
 static void ProbeModels(TFTAIProvider p, NSString *key, NSArray *models, void (^done)(NSArray *usable, NSString *lastErr));
+NSString *const TFTAIProbeProgressNotification = @"TFTAIProbeProgressNotification";
 
 @implementation TFTCloudAI
 
@@ -246,7 +280,7 @@ static void ProbeModels(TFTAIProvider p, NSString *key, NSArray *models, void (^
             h = key.length ? @{@"Authorization": [@"Bearer " stringByAppendingString:key]} : @{}; break;
         default: done(@[], nil); return;
     }
-    SendJSON(@"GET", url, h, nil, ^(NSInteger status, id json, NSString *err) {
+    SendJSONT(@"GET", url, h, nil, 20, ^(NSInteger status, id json, NSString *err) {
         if (err) {
             if (status == 401 || status == 403 || status == 400) err = [TFTL(@"Key không đúng hoặc chưa được bật. ", @"Key is wrong or not enabled. ") stringByAppendingString:err];
             done(nil, err); return;
@@ -316,9 +350,11 @@ static void ProbeModels(TFTAIProvider p, NSString *key, NSArray *models, void (^
                                             : @{@"model": model, @"max_tokens": @8, @"messages": @[@{@"role": @"user", @"content": @"hi"}]};
         }
         dispatch_group_enter(g);
-        SendJSON(@"POST", url, h, body, ^(NSInteger status, id json, NSString *err) {
+        SendJSONT(@"POST", url, h, body, 15, ^(NSInteger status, id json, NSString *err) {
             if (!err || !ModelUnavailable(status, err)) ok[model] = @YES;   // lỗi tạm thời: vẫn giữ
             else lastErr = err;
+            [NSNotificationCenter.defaultCenter postNotificationName:TFTAIProbeProgressNotification object:nil
+                                                            userInfo:@{@"total": @(models.count), @"ok": @(ok.count)}];
             dispatch_group_leave(g);
         });
     }
@@ -512,6 +548,8 @@ static BOOL Configured(TFTAIProvider p) {
 }
 @end
 
+static BOOL LooksLikeKey(TFTAIProvider p, NSString *s);
+
 @interface TFTAIProviderDetailViewController : UITableViewController <UITextFieldDelegate, SFSafariViewControllerDelegate>
 - (instancetype)initWithProvider:(TFTAIProvider)p;
 @end
@@ -625,6 +663,8 @@ typedef NS_ENUM(NSInteger, TFTDetailSection) { TFTSecLogin, TFTSecServer, TFTSec
         _modelCell.field.delegate = self;
     }
     if (Configured(_p)) { _status = [NSString stringWithFormat:TFTL(@"Đang dùng: %@", @"Using: %@"), [TFTCloudAI modelFor:_p]]; _statusColor = UIColor.systemGreenColor; }
+    [_keyCell.field addTarget:self action:@selector(keyEdited) forControlEvents:UIControlEventEditingChanged];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(probeProgress:) name:TFTAIProbeProgressNotification object:nil];
     [self rebuild];
 }
 
@@ -639,7 +679,27 @@ typedef NS_ENUM(NSInteger, TFTDetailSection) { TFTSecLogin, TFTSecServer, TFTSec
     [self.tableView reloadData];
 }
 
-- (BOOL)textFieldShouldReturn:(UITextField *)tf { [tf resignFirstResponder]; return YES; }
+- (BOOL)textFieldShouldReturn:(UITextField *)tf {
+    [tf resignFirstResponder];
+    if (tf == _keyCell.field && tf.text.length && !_busy) [self connect];   // bấm Xong trên bàn phím: kết nối luôn
+    return YES;
+}
+
+// Dán key vào ô: nhận ra key là kết nối luôn, không cần bấm thêm.
+- (void)keyEdited {
+    NSString *s = [_keyCell.field.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (!_busy && LooksLikeKey(_p, s)) { _keyCell.field.text = s; [self connect]; }
+}
+
+- (void)probeProgress:(NSNotification *)n {
+    if (!_busy) return;
+    _status = [NSString stringWithFormat:TFTL(@"Đang thử từng model… (%@/%@ dùng được)", @"Testing models… (%@/%@ usable)"), n.userInfo[@"ok"], n.userInfo[@"total"]];
+    NSUInteger sec = [_sections indexOfObject:@(TFTSecConnect)];
+    if (sec != NSNotFound && [self.tableView numberOfRowsInSection:sec] > 1)
+        [self.tableView reloadRowsAtIndexPaths:@[[NSIndexPath indexPathForRow:1 inSection:sec]] withRowAnimation:UITableViewRowAnimationNone];
+}
+
+- (void)dealloc { [NSNotificationCenter.defaultCenter removeObserver:self]; }
 
 - (TFTDetailSection)kind:(NSInteger)section { return (TFTDetailSection)_sections[section].integerValue; }
 
@@ -852,8 +912,9 @@ static BOOL LooksLikeKey(TFTAIProvider p, NSString *s) {
         if (typed.length) { [TFTCloudAI setKey:key for:p]; [TFTCloudAI setModel:typed for:p]; }
         [NSUserDefaults.standardUserDefaults setBool:typed.length > 0 forKey:@"aiModelManual_custom"];
     }
+    if (_busy) return;
     _busy = YES;
-    [self setStatus:TFTL(@"Đang kiểm tra key và thử từng model…", @"Checking the key and testing models…") color:UIColor.secondaryLabelColor];
+    [self setStatus:TFTL(@"Đang kiểm tra key…", @"Checking the key…") color:UIColor.secondaryLabelColor];
     __weak typeof(self) weakSelf = self;
     [TFTCloudAI fetchModelsFor:p key:key completion:^(NSArray *ranked, NSString *error) {
         typeof(self) me = weakSelf;

@@ -1237,7 +1237,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     [self updateSourceButton];
     _lastAIKey = nil;
     if ([TFTCloudAI active]) _statusLabel.text = [NSString stringWithFormat:TFTL(@"Đang dùng AI đám mây: %@", @"Using cloud AI: %@"), [TFTCloudAI summary]];
-    else if (!_engine && !_busy) [self startLoadingModel];
+    else if ([TFTCloudAI provider] == TFTAIProviderLocal && !_engine && !_busy) [self startLoadingModel];
     [self scheduleAutoAI];
 }
 
