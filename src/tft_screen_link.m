@@ -83,6 +83,7 @@ NSString *TFTLivePhase(void) {
 }
 
 NSString *TFTLivePhaseText(NSString *phase) {
+    if ([phase isEqualToString:@"launch"]) return TFTL(@"Đang vào game", @"Opening the game");
     if ([phase isEqualToString:@"lobby"]) return TFTL(@"Sảnh chờ", @"Lobby");
     if ([phase isEqualToString:@"queue"]) return TFTL(@"Đang tìm trận", @"In queue");
     if ([phase isEqualToString:@"found"]) return TFTL(@"Đã tìm thấy trận", @"Match found");

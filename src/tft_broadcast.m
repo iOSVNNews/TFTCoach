@@ -289,7 +289,10 @@ static NSInteger NumberIn(NSString *s) {
     if (now - _roundSeenAt < 20 && _roundSeenAt > 0) ph = @"match";   // màn đi chợ / chọn lõi có thể che chữ vòng một lúc
     else if (has(@[@"chap nhan", @"accept", @"tu choi", @"decline", @"da tim thay", @"match found"])) ph = @"found";
     else if (has(@[@"dang tim", @"finding match", @"in queue", @"huy tim", @"thoi gian cho", @"estimated"])) ph = @"queue";
-    else if (has(@[@"dang tai", @"loading", @"dang ket noi", @"connecting"])) ph = @"loading";
+    else if (has(@[@"dang tai tran", @"loading", @"dang ket noi", @"connecting", @"dang vao tran"]) ||
+             (!marker && [[NSRegularExpression regularExpressionWithPattern:@"\\d{1,3}\\s?%" options:0 error:nil] numberOfMatchesInString:all options:0 range:NSMakeRange(0, all.length)] >= 3)) ph = @"loading";
+    else if (has(@[@"cham de", @"nhan de", @"tap to", @"touch to", @"dang cap nhat", @"cap nhat du lieu", @"updating", @"dang tai du lieu",
+                   @"dang kiem tra", @"tai xuong", @"downloading", @"dang nhap", @"sign in", @"log in", @"dieu khoan", @"riot games", @"dang tai"])) ph = @"launch";
     else if (has(@[@"tim tran", @"find match", @"xep hang", @"ranked", @"sanh cho", @"lobby", @"moi ban", @"invite", @"che do", @"game mode"])) ph = @"lobby";
     if (ph) {
         if ([ph isEqualToString:_candPhase]) { if (++_phaseHits >= 2 && ![ph isEqualToString:_phase]) { _phase = ph; changed = YES; } }
