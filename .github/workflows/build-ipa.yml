@@ -88,7 +88,7 @@ jobs:
             $LLAMA_LIBS \
             -framework UIKit -framework Foundation -framework Metal -framework MetalKit -framework Accelerate \
             -framework CoreGraphics -framework QuartzCore -framework AVFoundation -framework AVKit \
-            -framework CoreMedia -framework CoreVideo -framework UserNotifications -framework ReplayKit \
+            -framework CoreMedia -framework CoreVideo -framework UserNotifications -framework ReplayKit -framework UniformTypeIdentifiers \
             -o out/TFTCoach
           codesign --force --sign - out/TFTCoach
 

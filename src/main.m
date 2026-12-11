@@ -7,6 +7,7 @@
 #import "tft_engine.h"
 #import "tft_coach_screen.h"
 #import "tft_screen_link.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 #import "tft_comp_views.h"
 #import "tft_lang.h"
 #import "tft_hook_bridge.h"
@@ -16,7 +17,12 @@
 #import "tft_predictor.h"
 
 static NSString *const kModelFileName = @"tft-qwen3-0.6b-q8_0.gguf";
-static NSString *const kModelURL = @"https://media.githubusercontent.com/media/34306/LLM_TFT/main/gguf/tft-qwen3-0.6b-q8_0.gguf";
+// Thử lần lượt: bản sao trong Release của repo TFTCoach (tag "model"), rồi nguồn gốc 34306/LLM_TFT (Git LFS).
+static NSArray<NSString *> *ModelURLs(void) {
+    return @[@"https://github.com/iOSVNNews/TFTCoach/releases/download/model/tft-qwen3-0.6b-q8_0.gguf",
+             @"https://media.githubusercontent.com/media/34306/LLM_TFT/main/gguf/tft-qwen3-0.6b-q8_0.gguf",
+             @"https://github.com/34306/LLM_TFT/raw/main/gguf/tft-qwen3-0.6b-q8_0.gguf"];
+}
 static const long long kModelBytes = 639447008LL;
 
 static NSString *const kSystemDecision = @"Bạn là huấn luyện viên TFT Set 19 cấp Thách Đấu, điều khiển tool tự chơi. Đọc trạng thái và chỉ trả lời đúng một object JSON theo yêu cầu.";
@@ -238,7 +244,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 
 #pragma mark - View controller
 
-@interface CoachViewController : UIViewController <UITextViewDelegate, NSURLSessionDownloadDelegate>
+@interface CoachViewController : UIViewController <UITextViewDelegate, NSURLSessionDownloadDelegate, UIDocumentPickerDelegate>
 - (void)attachBubbleToWindow:(UIWindow *)window;
 - (TFTPiPOverlayController *)pipRef;
 @end
@@ -313,6 +319,9 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     CFAbsoluteTime _augOfferAt;
     CFAbsoluteTime _lastHUDRefresh;
     NSInteger _shopMiss;
+    NSUInteger _urlIndex;       // nguồn tải model đang thử
+    NSString *_lastDownloadError;
+    UIButton *_importButton;
     BOOL _autoAI;
     BOOL _autoAIRunning;
     UIButton *_autoAIButton;
@@ -499,7 +508,8 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 
     _downloadButton = [self smallButton:TFTL(@"Tải model (610 MB)", @"Download model (610 MB)") icon:@"arrow.down" action:@selector(downloadModel)];
     _downloadButton.hidden = YES;
-    [_stack addArrangedSubview:_downloadButton];
+    _importButton = [self smallButton:TFTL(@"Chọn file model (.gguf)", @"Pick model file (.gguf)") icon:@"doc.badge.plus" action:@selector(importModel)];
+    [_stack addArrangedSubview:[self rowOf:@[_downloadButton, _importButton]]];
 
     // Live HUD card (rank/LP, Model #N, econ save/roll alert, Qwen summary, round win %, lobby pace)
     _hudPreview = [TFTLiveHUDView new];
@@ -1005,8 +1015,50 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration defaultSessionConfiguration];
     cfg.timeoutIntervalForResource = 60 * 60;
     _session = [NSURLSession sessionWithConfiguration:cfg delegate:self delegateQueue:NSOperationQueue.mainQueue];
-    [[_session downloadTaskWithURL:[NSURL URLWithString:kModelURL]] resume];
+    _urlIndex = 0;
+    _lastDownloadError = nil;
+    [[_session downloadTaskWithURL:[NSURL URLWithString:ModelURLs()[0]]] resume];
     [UIApplication sharedApplication].idleTimerDisabled = YES;
+}
+
+// Thêm model thủ công: chọn file .gguf trong app Tệp (iCloud, Trên iPhone, Google Drive…).
+- (void)importModel {
+    UTType *gguf = [UTType typeWithFilenameExtension:@"gguf"];
+    NSArray *types = gguf ? @[gguf, UTTypeData] : @[UTTypeData];
+    UIDocumentPickerViewController *dp = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:types asCopy:YES];
+    dp.delegate = self;
+    dp.allowsMultipleSelection = NO;
+    [[self topController] presentViewController:dp animated:YES completion:nil];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *src = urls.firstObject;
+    if (!src) return;
+    if (![src.pathExtension.lowercaseString isEqualToString:@"gguf"]) {
+        [self flashStatus:TFTL(@"Hãy chọn file có đuôi .gguf", @"Please pick a .gguf file")];
+        return;
+    }
+    _statusLabel.text = TFTL(@"Đang chép model vào app…", @"Copying model into the app…");
+    NSURL *dest = [[self documentsDir] URLByAppendingPathComponent:kModelFileName];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL access = [src startAccessingSecurityScopedResource];
+        NSError *err = nil;
+        [NSFileManager.defaultManager removeItemAtURL:dest error:nil];
+        BOOL ok = [NSFileManager.defaultManager moveItemAtURL:src toURL:dest error:&err] ||
+                  [NSFileManager.defaultManager copyItemAtURL:src toURL:dest error:&err];
+        if (access) [src stopAccessingSecurityScopedResource];
+        long long size = [[NSFileManager.defaultManager attributesOfItemAtPath:dest.path error:nil] fileSize];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!ok || size < 50 * 1024 * 1024) {
+                [NSFileManager.defaultManager removeItemAtURL:dest error:nil];
+                self->_statusLabel.text = ok ? TFTL(@"File quá nhỏ, không phải model đầy đủ.", @"File is too small to be the full model.")
+                                             : [NSString stringWithFormat:TFTL(@"Không chép được: %@", @"Copy failed: %@"), err.localizedDescription];
+                return;
+            }
+            if (gEngine) { tft_engine_free(gEngine); gEngine = NULL; self->_engine = NULL; }
+            [self startLoadingModel];
+        });
+    });
 }
 
 - (void)URLSession:(NSURLSession *)session downloadTask:(NSURLSessionDownloadTask *)downloadTask didWriteData:(int64_t)bytesWritten totalBytesWritten:(int64_t)total totalBytesExpectedToWrite:(int64_t)expected {
@@ -1020,9 +1072,10 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     NSDictionary *attrs = [NSFileManager.defaultManager attributesOfItemAtPath:location.path error:nil];
     long long size = [attrs fileSize];
     if (resp.statusCode != 200 || size < 100 * 1024 * 1024) {
-        _statusLabel.text = [NSString stringWithFormat:TFTL(@"Tải lỗi (mã %ld). Thử lại sau.", @"Download failed (code %ld). Try again later."), (long)resp.statusCode];
-        return;
+        _lastDownloadError = [NSString stringWithFormat:@"%ld", (long)resp.statusCode];
+        return;   // didCompleteWithError sẽ thử nguồn kế tiếp
     }
+    _lastDownloadError = nil;
     NSURL *dest = [[self documentsDir] URLByAppendingPathComponent:kModelFileName];
     [NSFileManager.defaultManager removeItemAtURL:dest error:nil];
     NSError *err = nil;
@@ -1032,16 +1085,26 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 }
 
 - (void)URLSession:(NSURLSession *)session task:(NSURLSessionTask *)task didCompleteWithError:(NSError *)error {
+    // Nguồn này lỗi (404, mất mạng…) → thử nguồn kế tiếp.
+    if ((error || _lastDownloadError) && _urlIndex + 1 < ModelURLs().count && ![self findModelPath]) {
+        _urlIndex++;
+        _lastDownloadError = nil;
+        _progress.progress = 0;
+        _statusLabel.text = [NSString stringWithFormat:TFTL(@"Nguồn %lu lỗi, đang thử nguồn %lu…", @"Source %lu failed, trying source %lu…"), (unsigned long)_urlIndex, (unsigned long)_urlIndex + 1];
+        [[_session downloadTaskWithURL:[NSURL URLWithString:ModelURLs()[_urlIndex]]] resume];
+        return;
+    }
     [UIApplication sharedApplication].idleTimerDisabled = NO;
     [_session finishTasksAndInvalidate];
     _session = nil;
     _progress.hidden = YES;
     _downloadButton.enabled = YES;
-    if (error) {
-        _statusLabel.text = [NSString stringWithFormat:TFTL(@"Tải lỗi: %@. Bấm tải lại.", @"Download error: %@. Tap to retry."), error.localizedDescription];
+    if (![self findModelPath]) {
+        _statusLabel.text = [NSString stringWithFormat:TFTL(@"Không tải được model (%@). Bấm \"Chọn file model\" để thêm file .gguf từ app Tệp.", @"Could not download the model (%@). Tap \"Pick model file\" to add a .gguf from Files."),
+                             error ? error.localizedDescription : (_lastDownloadError ? [@"mã " stringByAppendingString:_lastDownloadError] : @"?")];
         return;
     }
-    if ([self findModelPath]) [self startLoadingModel];
+    [self startLoadingModel];
 }
 
 #pragma mark Generation
