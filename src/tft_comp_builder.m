@@ -484,13 +484,15 @@ static NSInteger TierRank(NSString *t) {
     TFTMetaUnit *_dragUnit;
     NSMutableArray<NSDictionary *> *_history;   // thao tác thêm: @{t: u|i, u: unit, i: item}
     UIStackView *_augChips;
+    NSMutableDictionary<NSNumber *, NSMutableArray<TFTMetaUnit *> *> *_boards;   // đội theo từng cấp
+    NSInteger _level;
+    UISegmentedControl *_levelSeg;
 }
 
 - (instancetype)initWithComp:(TFTMetaComp *)comp {
     if ((self = [super init])) {
         _compId = comp.compId.length && [comp.source isEqualToString:@"custom"] ? comp.compId : [@"custom:" stringByAppendingString:NSUUID.UUID.UUIDString];
-        _team = [NSMutableArray array];
-        for (TFTMetaUnit *u in comp.units) [_team addObject:[TFTMetaUnit unitFromDictionary:[u dictionary]]];
+        [self loadBoardsFrom:comp];
         _augs = [NSMutableArray array];
         for (NSUInteger i = 0; i < comp.augments.count; i++)
             [_augs addObject:@{@"name": comp.augments[i], @"key": i < comp.augmentKeys.count ? comp.augmentKeys[i] : @""}];
@@ -560,6 +562,12 @@ static NSInteger TierRank(NSString *t) {
     [_nameField.heightAnchor constraintEqualToConstant:46].active = YES;
     [st addArrangedSubview:_nameField];
 
+    _levelSeg = [[UISegmentedControl alloc] initWithItems:@[@"Lv4", @"Lv5", @"Lv6", @"Lv7", @"Lv8", @"Lv9", @"Lv10"]];
+    _levelSeg.selectedSegmentIndex = _level - 4;
+    [_levelSeg setTitleTextAttributes:@{NSFontAttributeName: TFTRoundedFont(14, UIFontWeightBold)} forState:UIControlStateNormal];
+    [_levelSeg addTarget:self action:@selector(levelChanged) forControlEvents:UIControlEventValueChanged];
+    [_levelSeg.heightAnchor constraintEqualToConstant:40].active = YES;
+    [st addArrangedSubview:_levelSeg];
     _teamTitle = Section(@"");
     [st addArrangedSubview:_teamTitle];
     _board = [TFTBuilderBoardView new];
@@ -682,7 +690,8 @@ static NSInteger TierRank(NSString *t) {
 - (void)newComp {
     _compId = [@"custom:" stringByAppendingString:NSUUID.UUID.UUIDString];
     _nameField.text = TFTL(@"Đội của tôi", @"My comp");
-    [_team removeAllObjects];
+    [self loadBoardsFrom:nil];
+    _levelSeg.selectedSegmentIndex = _level - 4;
     [_augs removeAllObjects];
     [_history removeAllObjects];
     [self refreshAugButton];
@@ -828,8 +837,8 @@ static NSInteger TierRank(NSString *t) {
 - (void)loadComp:(TFTMetaComp *)c {
     _compId = c.compId;
     _nameField.text = c.name;
-    [_team removeAllObjects];
-    for (TFTMetaUnit *u in c.units) [_team addObject:[TFTMetaUnit unitFromDictionary:[u dictionary]]];
+    [self loadBoardsFrom:c];
+    _levelSeg.selectedSegmentIndex = _level - 4;
     [_augs removeAllObjects];
     for (NSUInteger i = 0; i < c.augments.count; i++)
         [_augs addObject:@{@"name": c.augments[i], @"key": i < c.augmentKeys.count ? c.augmentKeys[i] : @""}];
@@ -837,6 +846,49 @@ static NSInteger TierRank(NSString *t) {
     [self fixPositions];
     [self refreshAugButton];
     [self reloadSaved];
+    [self reloadTeam];
+}
+
+#pragma mark Theo cấp
+
+static NSMutableArray<TFTMetaUnit *> *CopyUnits(NSArray<TFTMetaUnit *> *src) {
+    NSMutableArray *out = [NSMutableArray array];
+    for (TFTMetaUnit *u in src) [out addObject:[TFTMetaUnit unitFromDictionary:[u dictionary]]];
+    return out;
+}
+
+- (void)loadBoardsFrom:(TFTMetaComp *)comp {
+    _boards = [NSMutableDictionary dictionary];
+    for (NSInteger L = 4; L <= 10; L++) _boards[@(L)] = [NSMutableArray array];
+    if (comp.levelBoards.count) {
+        for (NSNumber *L in comp.levelBoards) if (L.integerValue >= 4 && L.integerValue <= 10) _boards[L] = CopyUnits(comp.levelBoards[L]);
+    } else if (comp.units.count) {
+        NSInteger L = MIN(10, MAX(4, (NSInteger)comp.units.count));
+        _boards[@(L)] = CopyUnits(comp.units);
+    }
+    _level = 8;
+    for (NSInteger L = 10; L >= 4; L--) if (_boards[@(L)].count) { _level = L; break; }
+    _team = _boards[@(_level)];
+    [_history removeAllObjects];
+    [self fixPositions];
+}
+
+- (void)levelChanged {
+    NSInteger L = _levelSeg.selectedSegmentIndex + 4;
+    if (L == _level) return;
+    NSMutableArray *dest = _boards[@(L)];
+    if (!dest.count) {
+        // Cấp còn trống: chép đội của cấp gần nhất bên dưới (bỏ bớt nếu vượt số ô của cấp).
+        for (NSInteger p = L - 1; p >= 4; p--) if (_boards[@(p)].count) { dest = CopyUnits(_boards[@(p)]); break; }
+        if (!dest.count) for (NSInteger p = L + 1; p <= 10; p++) if (_boards[@(p)].count) { dest = CopyUnits(_boards[@(p)]); break; }
+        while (dest.count > (NSUInteger)L) [dest removeLastObject];
+        _boards[@(L)] = dest ?: [NSMutableArray array];
+    }
+    _level = L;
+    _team = _boards[@(L)];
+    [_history removeAllObjects];
+    [[UISelectionFeedbackGenerator new] selectionChanged];
+    [self fixPositions];
     [self reloadTeam];
 }
 
@@ -859,7 +911,7 @@ static NSInteger TierRank(NSString *t) {
     _board.units = _team;
     NSInteger cost = 0;
     for (TFTMetaUnit *u in _team) cost += u.cost;
-    _teamTitle.text = [NSString stringWithFormat:TFTL(@"Bàn cờ · %lu/10 tướng · %ld vàng", @"Board · %lu/10 · %ld gold"), (unsigned long)_team.count, (long)cost];
+    _teamTitle.text = [NSString stringWithFormat:TFTL(@"Đội Lv%ld · %lu/%ld tướng · %ld vàng", @"Lv%ld board · %lu/%ld · %ld gold"), (long)_level, (unsigned long)_team.count, (long)_level, (long)cost];
     if (_paletteSeg.selectedSegmentIndex == 0) [self reloadPalette];
 }
 
@@ -899,7 +951,10 @@ static NSInteger TierRank(NSString *t) {
 - (void)placeChamp:(NSString *)key atCell:(NSInteger)cell {
     TFTMetaUnit *u = [self teamUnit:key];
     if (!u) {
-        if (_team.count >= 10) { [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeWarning]; return; }
+        if (_team.count >= (NSUInteger)_level) {   // mỗi cấp chỉ ra sân được số tướng bằng cấp
+            [[UINotificationFeedbackGenerator new] notificationOccurred:UINotificationFeedbackTypeWarning];
+            return;
+        }
         u = [self makeUnit:key];
         if (!u) return;
         u.pos = -1;
@@ -1147,10 +1202,14 @@ static NSInteger TierRank(NSString *t) {
     NSString *name = [_nameField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
     c.name = name.length ? name : TFTL(@"Đội của tôi", @"My comp");
     c.tier = @""; c.levelling = @""; c.tag = TFTL(@"Tự build", @"Custom");
+    NSMutableDictionary *lb = [NSMutableDictionary dictionary];
+    NSArray *final = @[];
+    for (NSInteger L = 4; L <= 10; L++) if (_boards[@(L)].count) { lb[@(L)] = [_boards[@(L)] copy]; final = lb[@(L)]; }
     NSInteger cost = 0;
-    for (TFTMetaUnit *u in _team) cost += u.cost;
+    for (TFTMetaUnit *u in final) cost += u.cost;
     c.cost = cost;
-    c.units = [_team copy];
+    c.units = final;                       // đội cuối = cấp cao nhất đã build
+    c.levelBoards = lb.count ? lb : nil;
     NSMutableArray *an = [NSMutableArray array], *ak = [NSMutableArray array];
     for (NSDictionary *a in _augs) { [an addObject:a[@"name"] ?: @""]; [ak addObject:a[@"key"] ?: @""]; }
     c.augments = an; c.augmentKeys = ak; c.traits = @[];
@@ -1158,7 +1217,9 @@ static NSInteger TierRank(NSString *t) {
 }
 
 - (BOOL)save {
-    if (_team.count < 3) {
+    NSUInteger maxUnits = 0;
+    for (NSNumber *L in _boards) maxUnits = MAX(maxUnits, _boards[L].count);
+    if (maxUnits < 3) {
         UIAlertController *a = [UIAlertController alertControllerWithTitle:TFTL(@"Chưa đủ tướng", @"Not enough units")
                                                                    message:TFTL(@"Đặt ít nhất 3 tướng lên bàn cờ.", @"Place at least 3 champions on the board.")
                                                             preferredStyle:UIAlertControllerStyleAlert];

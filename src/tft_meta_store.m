@@ -327,7 +327,17 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
     return @{@"id": _compId ?: @"", @"src": _source ?: @"", @"n": _name ?: @"", @"t": _tier ?: @"",
              @"lv": _levelling ?: @"", @"tag": _tag ?: @"", @"avg": @(_avgPlace), @"t4": @(_top4Rate),
              @"w": @(_winRate), @"p": @(_pickRate), @"g": @(_games), @"c": @(_cost),
-             @"u": units, @"a": _augments ?: @[], @"ak": _augmentKeys ?: @[], @"tr": [self traitDicts]};
+             @"u": units, @"a": _augments ?: @[], @"ak": _augmentKeys ?: @[], @"tr": [self traitDicts], @"lb": [self levelBoardDicts]};
+}
+
+- (NSDictionary *)levelBoardDicts {
+    NSMutableDictionary *out = [NSMutableDictionary dictionary];
+    for (NSNumber *L in _levelBoards) {
+        NSMutableArray *arr = [NSMutableArray array];
+        for (TFTMetaUnit *u in _levelBoards[L]) [arr addObject:[u dictionary]];
+        out[L.stringValue] = arr;
+    }
+    return out;
 }
 
 + (instancetype)compFromDictionary:(NSDictionary *)d {
@@ -340,6 +350,14 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
     NSMutableArray *units = [NSMutableArray array];
     for (id x in Arr(d[@"u"])) [units addObject:[TFTMetaUnit unitFromDictionary:Dict(x)]];
     c.units = units;
+    NSMutableDictionary *lb = [NSMutableDictionary dictionary];
+    NSDictionary *lbd = Dict(d[@"lb"]);
+    for (NSString *k in lbd) {
+        NSMutableArray *arr = [NSMutableArray array];
+        for (id x in Arr(lbd[k])) [arr addObject:[TFTMetaUnit unitFromDictionary:Dict(x)]];
+        if (arr.count) lb[@(k.integerValue)] = arr;
+    }
+    c.levelBoards = lb.count ? lb : nil;
     NSMutableArray *aug = [NSMutableArray array];
     for (id x in Arr(d[@"a"])) if (Str(x).length) [aug addObject:Str(x)];
     c.augments = aug;
@@ -1329,6 +1347,11 @@ static NSString *LcRole(NSString *r) {
     // Đội tự build: giữ đúng đội của bạn (đội cuối + các cấp suy ra), mượn lịch lên cấp / roll / lõi của đội meta gần giống nhất.
     if ([comp.source isEqualToString:@"custom"]) {
         TFTCompGuide *mine = [self fallbackGuideForComp:comp];
+        if (comp.levelBoards.count) {
+            NSMutableDictionary *b = [mine.boards mutableCopy] ?: [NSMutableDictionary dictionary];
+            for (NSNumber *L in comp.levelBoards) b[L] = comp.levelBoards[L];
+            mine.boards = b;
+        }
         NSMutableArray *picked = [NSMutableArray array];
         if (comp.augments.count) {
             NSMutableDictionary *ref = [NSMutableDictionary dictionary];

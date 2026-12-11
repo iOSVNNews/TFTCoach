@@ -1897,12 +1897,10 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
         if ([ph isEqualToString:@"launch"]) {
             m.alert = TFTL(@"Đang vào game…", @"Opening the game…");
             m.alertColor = [UIColor colorWithRed:0.55 green:0.85 blue:1.0 alpha:1];
-            m.metaLine = _selectedComp ? [NSString stringWithFormat:TFTL(@"Đội đang theo: %@", @"Following: %@"), _selectedComp.name]
-                                       : TFTL(@"Chọn đội meta hoặc tự build đội trong app", @"Pick a meta comp or build your own in the app");
+            m.metaLine = _selectedComp ? @"" : TFTL(@"Chọn đội meta hoặc tự build đội trong app", @"Pick a meta comp or build your own in the app");
         } else if ([ph isEqualToString:@"lobby"]) {
             m.alert = TFTL(@"Đang ở sảnh chờ", @"In the lobby");
-            m.metaLine = _selectedComp ? [NSString stringWithFormat:TFTL(@"Đội đang theo: %@ — tìm trận để bắt đầu", @"Following: %@ — queue up to start"), _selectedComp.name]
-                                       : TFTL(@"Chọn đội meta trong app trước khi tìm trận", @"Pick a meta comp in the app before queuing");
+            m.metaLine = _selectedComp ? @"" : TFTL(@"Chọn đội meta trong app trước khi tìm trận", @"Pick a meta comp in the app before queuing");
         } else if ([ph isEqualToString:@"queue"]) {
             m.alert = TFTL(@"Đang tìm trận…", @"Finding a match…");
             m.metaLine = TFTL(@"Khi vào trận HUD sẽ tự bắt vòng, vàng, shop", @"Once in game the HUD picks up stage, gold and shop");

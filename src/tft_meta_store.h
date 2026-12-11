@@ -58,6 +58,7 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 @property (nonatomic, copy) NSArray<NSString *> *augments;
 @property (nonatomic, copy) NSArray<NSString *> *augmentKeys;  // khoá gốc (lolchess)
 @property (nonatomic, copy) NSArray<TFTMetaTrait *> *traits;   // tộc/hệ đang kích hoạt
+@property (nonatomic, copy, nullable) NSDictionary<NSNumber *, NSArray<TFTMetaUnit *> *> *levelBoards;   // đội tự build: đội theo từng cấp
 
 - (NSString *)carryName;
 - (NSString *)unitsCSV;
