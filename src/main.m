@@ -532,6 +532,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     _sourceButton.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeading;
     [_stack addArrangedSubview:_sourceButton];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(aiSourceChanged) name:TFTAISourceChangedNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(localModelChanged) name:TFTLocalModelChangedNotification object:nil];
 
     // Status + download
     _statusLabel = [self sectionLabel:TFTL(@"Đang nạp model…", @"Loading model…")];
@@ -1000,9 +1001,15 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 }
 
 - (NSString *)findModelPath {
+    NSURL *docs = [self documentsDir];
+    // Model người dùng tự chọn (model cá nhân .gguf) được ưu tiên.
+    NSString *sel = [NSUserDefaults.standardUserDefaults stringForKey:@"localModelFile"];
+    if (sel.length) {
+        NSString *p = [docs.path stringByAppendingPathComponent:sel];
+        if ([NSFileManager.defaultManager fileExistsAtPath:p]) return p;
+    }
     NSString *bundled = [NSBundle.mainBundle pathForResource:@"tft-qwen3-0.6b-q8_0" ofType:@"gguf"];
     if (bundled) return bundled;
-    NSURL *docs = [self documentsDir];
     NSString *preferred = [docs URLByAppendingPathComponent:kModelFileName].path;
     if ([NSFileManager.defaultManager fileExistsAtPath:preferred]) return preferred;
     NSArray *files = [NSFileManager.defaultManager contentsOfDirectoryAtPath:docs.path error:nil];
@@ -1010,6 +1017,19 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         if ([f.pathExtension.lowercaseString isEqualToString:@"gguf"]) return [docs.path stringByAppendingPathComponent:f];
     }
     return nil;
+}
+
+// Đổi model trong máy (người dùng chọn / thêm model cá nhân): nạp lại.
+- (void)localModelChanged {
+    dispatch_async(_queue, ^{
+        if (gEngineCPU) { tft_engine_free(gEngineCPU); gEngineCPU = NULL; }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self->_busy) return;
+            if (gEngine) { tft_engine_free(gEngine); gEngine = NULL; }
+            self->_engine = NULL;
+            if ([TFTCloudAI provider] == TFTAIProviderLocal) [self startLoadingModel];
+        });
+    });
 }
 
 - (void)startLoadingModel {
@@ -1113,7 +1133,8 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         return;
     }
     _statusLabel.text = TFTL(@"Đang chép model vào app…", @"Copying model into the app…");
-    NSURL *dest = [[self documentsDir] URLByAppendingPathComponent:kModelFileName];
+    NSString *fname = [[src.lastPathComponent componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/:\\"]] componentsJoinedByString:@"_"];
+    NSURL *dest = [[self documentsDir] URLByAppendingPathComponent:fname.length ? fname : kModelFileName];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         BOOL access = [src startAccessingSecurityScopedResource];
         NSError *err = nil;
@@ -1123,14 +1144,15 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         if (access) [src stopAccessingSecurityScopedResource];
         long long size = [[NSFileManager.defaultManager attributesOfItemAtPath:dest.path error:nil] fileSize];
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (!ok || size < 50 * 1024 * 1024) {
+            if (!ok || size < 20 * 1024 * 1024) {
                 [NSFileManager.defaultManager removeItemAtURL:dest error:nil];
                 self->_statusLabel.text = ok ? TFTL(@"File quá nhỏ, không phải model đầy đủ.", @"File is too small to be the full model.")
                                              : [NSString stringWithFormat:TFTL(@"Không chép được: %@", @"Copy failed: %@"), err.localizedDescription];
                 return;
             }
-            if (gEngine) { tft_engine_free(gEngine); gEngine = NULL; self->_engine = NULL; }
-            [self startLoadingModel];
+            [NSUserDefaults.standardUserDefaults setObject:dest.lastPathComponent forKey:@"localModelFile"];
+            [TFTCloudAI setProvider:TFTAIProviderLocal];
+            [self localModelChanged];
         });
     });
 }

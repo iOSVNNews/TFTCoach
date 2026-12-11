@@ -106,6 +106,184 @@ static UIColor *Shade(UIColor *c, CGFloat delta) {
     return [UIColor colorWithHue:h saturation:MAX(0, MIN(1, sa - delta * 0.3)) brightness:MAX(0, MIN(1, b + delta)) alpha:a];
 }
 
+// Bộ biểu tượng vẽ tay (không dùng icon hệ thống): vẽ màu trắng vào ô r theo tên kiểu SF.
+static void TFTDrawGlyph(NSString *name, CGRect r, UIColor *col) {
+    NSString *n = name.lowercaseString;
+    CGFloat X = r.origin.x, Y = r.origin.y, W = r.size.width;
+    CGPoint (^P)(CGFloat, CGFloat) = ^CGPoint(CGFloat x, CGFloat y) { return CGPointMake(X + x * W, Y + y * W); };
+    CGFloat lw = MAX(1.4, W * 0.11);
+    [col setStroke]; [col setFill];
+    UIBezierPath *b = [UIBezierPath bezierPath];
+    b.lineWidth = lw; b.lineCapStyle = kCGLineCapRound; b.lineJoinStyle = kCGLineJoinRound;
+    void (^line)(CGFloat, CGFloat, CGFloat, CGFloat) = ^(CGFloat a, CGFloat c, CGFloat d, CGFloat e) { [b moveToPoint:P(a, c)]; [b addLineToPoint:P(d, e)]; };
+    UIBezierPath *(^rrect)(CGFloat, CGFloat, CGFloat, CGFloat, CGFloat) = ^UIBezierPath *(CGFloat x, CGFloat y, CGFloat w, CGFloat h, CGFloat rad) {
+        UIBezierPath *q = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(X + x * W, Y + y * W, w * W, h * W) cornerRadius:rad * W];
+        q.lineWidth = lw; q.lineJoinStyle = kCGLineJoinRound; return q;
+    };
+    UIBezierPath *(^star)(CGFloat, CGFloat, CGFloat) = ^UIBezierPath *(CGFloat cx, CGFloat cy, CGFloat R) {
+        UIBezierPath *q = [UIBezierPath bezierPath];
+        for (int k = 0; k < 8; k++) {
+            CGFloat a = (CGFloat)(-M_PI_2 + k * M_PI / 4), rr = (k % 2 == 0) ? R : R * 0.32;
+            CGPoint pt = P(cx + rr * cos(a), cy + rr * sin(a));
+            if (k == 0) [q moveToPoint:pt]; else [q addLineToPoint:pt];
+        }
+        [q closePath]; return q;
+    };
+    void (^text)(NSString *, CGFloat) = ^(NSString *t, CGFloat scale) {
+        UIFont *f = [UIFont systemFontOfSize:W * scale weight:UIFontWeightHeavy];
+        UIFontDescriptor *d = [f.fontDescriptor fontDescriptorWithDesign:UIFontDescriptorSystemDesignRounded];
+        if (d) f = [UIFont fontWithDescriptor:d size:W * scale];
+        NSDictionary *at = @{NSFontAttributeName: f, NSForegroundColorAttributeName: col};
+        CGSize ts = [t sizeWithAttributes:at];
+        [t drawAtPoint:CGPointMake(X + (W - ts.width) / 2, Y + (W - ts.height) / 2) withAttributes:at];
+    };
+    BOOL (^has)(NSString *) = ^BOOL(NSString *k) { return [n containsString:k]; };
+
+    if (has(@"sparkle") || has(@"wand")) {
+        [star(0.46, 0.54, 0.44) fill];
+        if (has(@"sparkles") || has(@"wand")) [star(0.84, 0.16, 0.16) fill];
+    } else if (has(@"checkmark.seal") || has(@"seal")) {
+        UIBezierPath *c = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(X + 0.06 * W, Y + 0.06 * W, 0.88 * W, 0.88 * W)]; c.lineWidth = lw; [c stroke];
+        line(0.3, 0.52, 0.45, 0.66); [b addLineToPoint:P(0.72, 0.36)]; [b stroke];
+    } else if (has(@"checkmark")) {
+        line(0.14, 0.52, 0.4, 0.78); [b addLineToPoint:P(0.88, 0.24)]; b.lineWidth = lw * 1.2; [b stroke];
+    } else if (has(@"xmark")) {
+        line(0.2, 0.2, 0.8, 0.8); line(0.8, 0.2, 0.2, 0.8); b.lineWidth = lw * 1.15; [b stroke];
+    } else if (has(@"plus")) {
+        line(0.5, 0.14, 0.5, 0.86); line(0.14, 0.5, 0.86, 0.5); b.lineWidth = lw * 1.15; [b stroke];
+    } else if (has(@"trash")) {
+        line(0.12, 0.24, 0.88, 0.24); line(0.38, 0.24, 0.42, 0.1); [b addLineToPoint:P(0.58, 0.1)]; [b addLineToPoint:P(0.62, 0.24)];
+        [b moveToPoint:P(0.2, 0.3)]; [b addLineToPoint:P(0.27, 0.9)]; [b addLineToPoint:P(0.73, 0.9)]; [b addLineToPoint:P(0.8, 0.3)];
+        line(0.42, 0.42, 0.42, 0.76); line(0.58, 0.42, 0.58, 0.76); [b stroke];
+    } else if (has(@"pencil")) {
+        line(0.2, 0.8, 0.28, 0.58); [b addLineToPoint:P(0.7, 0.16)]; [b addLineToPoint:P(0.84, 0.3)]; [b addLineToPoint:P(0.42, 0.72)];
+        [b closePath]; line(0.6, 0.26, 0.74, 0.4); [b stroke];
+    } else if (has(@"lock")) {
+        [rrect(0.18, 0.44, 0.64, 0.46, 0.1) fill];
+        UIBezierPath *sh = [UIBezierPath bezierPath]; sh.lineWidth = lw; sh.lineCapStyle = kCGLineCapRound;
+        CGFloat ox = has(@"open") ? 0.2 : 0;
+        [sh moveToPoint:P(0.3 + ox, 0.44)]; [sh addLineToPoint:P(0.3 + ox, 0.3)];
+        [sh addArcWithCenter:P(0.5 + ox, 0.3) radius:0.2 * W startAngle:M_PI endAngle:0 clockwise:YES];
+        if (!has(@"open")) [sh addLineToPoint:P(0.7, 0.44)];
+        [sh stroke];
+    } else if (has(@"clipboard")) {
+        [rrect(0.18, 0.16, 0.64, 0.76, 0.1) stroke]; [rrect(0.34, 0.08, 0.32, 0.16, 0.05) fill];
+        line(0.32, 0.46, 0.68, 0.46); line(0.32, 0.64, 0.58, 0.64); [b stroke];
+    } else if (has(@"doc.on.doc") || has(@"rectangle.on.rectangle")) {
+        [rrect(0.1, 0.26, 0.56, 0.64, 0.1) stroke]; [rrect(0.34, 0.08, 0.56, 0.64, 0.1) fill];
+    } else if (has(@"doc") || has(@"book")) {
+        [rrect(0.18, 0.08, 0.64, 0.84, 0.1) stroke];
+        line(0.32, 0.34, 0.68, 0.34); line(0.32, 0.52, 0.68, 0.52); line(0.32, 0.7, 0.56, 0.7); [b stroke];
+    } else if (has(@"info")) {
+        text(@"i", 0.9);
+    } else if (has(@"questionmark")) {
+        text(@"?", 0.9);
+    } else if (has(@"exclamationmark")) {
+        text(@"!", 0.92);
+    } else if (has(@"dollarsign")) {
+        text(@"$", 0.86);
+    } else if (has(@"curlybraces")) {
+        text(@"{ }", 0.62);
+    } else if (has(@"radiowaves")) {
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(X + 0.38 * W, Y + 0.38 * W, 0.24 * W, 0.24 * W)] fill];
+        UIBezierPath *w = [UIBezierPath bezierPath]; w.lineWidth = lw; w.lineCapStyle = kCGLineCapRound;
+        for (int side = 0; side < 2; side++) for (int k = 1; k <= 2; k++) {
+            CGFloat rad = (0.16 + k * 0.14) * W;
+            CGFloat a0 = side == 0 ? M_PI * 0.75 : -M_PI * 0.25, a1 = side == 0 ? M_PI * 1.25 : M_PI * 0.25;
+            [w moveToPoint:CGPointMake(P(0.5, 0.5).x + rad * cos(a0), P(0.5, 0.5).y + rad * sin(a0))];
+            [w addArcWithCenter:P(0.5, 0.5) radius:rad startAngle:a0 endAngle:a1 clockwise:YES];
+        }
+        [w stroke];
+    } else if (has(@"arrow.down")) {
+        line(0.5, 0.08, 0.5, 0.62); line(0.28, 0.42, 0.5, 0.64); [b addLineToPoint:P(0.72, 0.42)];
+        line(0.14, 0.7, 0.14, 0.88); [b addLineToPoint:P(0.86, 0.88)]; [b addLineToPoint:P(0.86, 0.7)]; [b stroke];
+    } else if (has(@"arrow.up.right")) {
+        line(0.22, 0.78, 0.78, 0.22); line(0.4, 0.22, 0.78, 0.22); [b addLineToPoint:P(0.78, 0.6)]; [b stroke];
+    } else if (has(@"arrow.up")) {
+        line(0.5, 0.88, 0.5, 0.14); line(0.24, 0.4, 0.5, 0.14); [b addLineToPoint:P(0.76, 0.4)]; [b stroke];
+    } else if (has(@"arrow") || has(@"circlepath")) {
+        UIBezierPath *a = [UIBezierPath bezierPath]; a.lineWidth = lw; a.lineCapStyle = kCGLineCapRound;
+        [a addArcWithCenter:P(0.5, 0.52) radius:0.34 * W startAngle:-M_PI * 0.3 endAngle:M_PI * 1.35 clockwise:YES]; [a stroke];
+        UIBezierPath *h = [UIBezierPath bezierPath];
+        CGPoint tip = CGPointMake(P(0.5, 0.52).x + 0.34 * W * cos(-M_PI * 0.3), P(0.5, 0.52).y + 0.34 * W * sin(-M_PI * 0.3));
+        [h moveToPoint:CGPointMake(tip.x + 0.16 * W, tip.y - 0.02 * W)]; [h addLineToPoint:CGPointMake(tip.x - 0.04 * W, tip.y - 0.2 * W)];
+        [h addLineToPoint:CGPointMake(tip.x - 0.06 * W, tip.y + 0.08 * W)]; [h closePath]; [h fill];
+    } else if (has(@"chart.bar") || has(@"timeline")) {
+        [rrect(0.12, 0.5, 0.18, 0.38, 0.05) fill]; [rrect(0.41, 0.28, 0.18, 0.6, 0.05) fill]; [rrect(0.7, 0.1, 0.18, 0.78, 0.05) fill];
+    } else if (has(@"brain") || has(@"cpu")) {
+        [rrect(0.24, 0.24, 0.52, 0.52, 0.1) stroke]; [rrect(0.38, 0.38, 0.24, 0.24, 0.04) fill];
+        for (int k = 0; k < 3; k++) { CGFloat t = 0.34 + k * 0.16; line(t, 0.08, t, 0.22); line(t, 0.78, t, 0.92); line(0.08, t, 0.22, t); line(0.78, t, 0.92, t); }
+        [b stroke];
+    } else if (has(@"stop")) {
+        [rrect(0.2, 0.2, 0.6, 0.6, 0.12) fill];
+    } else if (has(@"hexagongrid") || has(@"hexagon")) {
+        for (NSArray *c in @[@[@0.3, @0.32], @[@0.7, @0.32], @[@0.5, @0.68]]) {
+            UIBezierPath *h = [UIBezierPath bezierPath];
+            for (int k = 0; k < 6; k++) { CGFloat a = (CGFloat)(-M_PI_2 + k * M_PI / 3); CGPoint pt = P([c[0] doubleValue] + 0.19 * cos(a), [c[1] doubleValue] + 0.19 * sin(a)); if (k == 0) [h moveToPoint:pt]; else [h addLineToPoint:pt]; }
+            [h closePath]; [h fill];
+        }
+    } else if (has(@"grid")) {
+        [rrect(0.12, 0.12, 0.33, 0.33, 0.08) fill]; [rrect(0.55, 0.12, 0.33, 0.33, 0.08) fill];
+        [rrect(0.12, 0.55, 0.33, 0.33, 0.08) fill]; [rrect(0.55, 0.55, 0.33, 0.33, 0.08) fill];
+    } else if (has(@"person")) {
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(X + 0.32 * W, Y + 0.1 * W, 0.36 * W, 0.36 * W)] fill];
+        UIBezierPath *sh = [UIBezierPath bezierPath];
+        [sh moveToPoint:P(0.12, 0.92)]; [sh addCurveToPoint:P(0.88, 0.92) controlPoint1:P(0.14, 0.5) controlPoint2:P(0.86, 0.5)]; [sh closePath]; [sh fill];
+        if (has(@"checkmark")) { UIBezierPath *c = [UIBezierPath bezierPath]; c.lineWidth = lw; [c moveToPoint:P(0.62, 0.7)]; [c addLineToPoint:P(0.72, 0.8)]; [c addLineToPoint:P(0.92, 0.58)]; [c stroke]; }
+    } else if (has(@"list")) {
+        for (int k = 0; k < 3; k++) { CGFloat y = 0.24 + k * 0.26; [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(X + 0.1 * W, Y + (y - 0.07) * W, 0.14 * W, 0.14 * W)] fill]; line(0.38, y, 0.9, y); }
+        [b stroke];
+    } else if (has(@"key")) {
+        UIBezierPath *c = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(X + 0.08 * W, Y + 0.3 * W, 0.4 * W, 0.4 * W)]; c.lineWidth = lw; [c stroke];
+        line(0.48, 0.5, 0.92, 0.5); line(0.78, 0.5, 0.78, 0.68); line(0.9, 0.5, 0.9, 0.64); [b stroke];
+    } else if (has(@"bolt")) {
+        [b moveToPoint:P(0.58, 0.06)]; [b addLineToPoint:P(0.2, 0.56)]; [b addLineToPoint:P(0.46, 0.56)]; [b addLineToPoint:P(0.4, 0.94)];
+        [b addLineToPoint:P(0.8, 0.42)]; [b addLineToPoint:P(0.54, 0.42)]; [b closePath]; [b fill];
+    } else if (has(@"shield")) {
+        [b moveToPoint:P(0.5, 0.08)]; [b addLineToPoint:P(0.86, 0.2)]; [b addCurveToPoint:P(0.5, 0.94) controlPoint1:P(0.86, 0.6) controlPoint2:P(0.66, 0.82)];
+        [b addCurveToPoint:P(0.14, 0.2) controlPoint1:P(0.34, 0.82) controlPoint2:P(0.14, 0.6)]; [b closePath]; [b fill];
+    } else if (has(@"scope")) {
+        UIBezierPath *c = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(X + 0.18 * W, Y + 0.18 * W, 0.64 * W, 0.64 * W)]; c.lineWidth = lw; [c stroke];
+        line(0.5, 0.04, 0.5, 0.3); line(0.5, 0.7, 0.5, 0.96); line(0.04, 0.5, 0.3, 0.5); line(0.7, 0.5, 0.96, 0.5); [b stroke];
+    } else if (has(@"portrait") || has(@"arrow.right")) {
+        [rrect(0.1, 0.1, 0.44, 0.8, 0.08) stroke]; line(0.42, 0.5, 0.92, 0.5); line(0.74, 0.32, 0.92, 0.5); [b addLineToPoint:P(0.74, 0.68)]; [b stroke];
+    } else if (has(@"cart")) {
+        line(0.06, 0.16, 0.2, 0.16); [b addLineToPoint:P(0.3, 0.64)]; [b addLineToPoint:P(0.82, 0.64)]; [b addLineToPoint:P(0.9, 0.3)]; [b addLineToPoint:P(0.24, 0.3)]; [b stroke];
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(X + 0.28 * W, Y + 0.74 * W, 0.16 * W, 0.16 * W)] fill];
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(X + 0.68 * W, Y + 0.74 * W, 0.16 * W, 0.16 * W)] fill];
+    } else if (has(@"tag")) {
+        [b moveToPoint:P(0.1, 0.1)]; [b addLineToPoint:P(0.5, 0.1)]; [b addLineToPoint:P(0.92, 0.52)]; [b addLineToPoint:P(0.52, 0.92)]; [b addLineToPoint:P(0.1, 0.5)]; [b closePath]; [b stroke];
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(X + 0.24 * W, Y + 0.24 * W, 0.14 * W, 0.14 * W)] fill];
+    } else if (has(@"clock")) {
+        UIBezierPath *c = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(X + 0.1 * W, Y + 0.1 * W, 0.8 * W, 0.8 * W)]; c.lineWidth = lw; [c stroke];
+        line(0.5, 0.26, 0.5, 0.5); [b addLineToPoint:P(0.68, 0.6)]; [b stroke];
+    } else if (has(@"crown")) {
+        [b moveToPoint:P(0.1, 0.8)]; [b addLineToPoint:P(0.1, 0.3)]; [b addLineToPoint:P(0.32, 0.52)]; [b addLineToPoint:P(0.5, 0.18)];
+        [b addLineToPoint:P(0.68, 0.52)]; [b addLineToPoint:P(0.9, 0.3)]; [b addLineToPoint:P(0.9, 0.8)]; [b closePath]; [b fill];
+    } else if (has(@"pin")) {
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(X + 0.26 * W, Y + 0.08 * W, 0.48 * W, 0.48 * W)] fill]; line(0.5, 0.5, 0.5, 0.94); [b stroke];
+    } else if (has(@"forward")) {
+        [b moveToPoint:P(0.1, 0.2)]; [b addLineToPoint:P(0.5, 0.5)]; [b addLineToPoint:P(0.1, 0.8)]; [b closePath];
+        [b moveToPoint:P(0.46, 0.2)]; [b addLineToPoint:P(0.86, 0.5)]; [b addLineToPoint:P(0.46, 0.8)]; [b closePath]; [b fill];
+    } else if (has(@"bell")) {
+        [b moveToPoint:P(0.14, 0.74)]; [b addLineToPoint:P(0.86, 0.74)]; [b addLineToPoint:P(0.76, 0.6)];
+        [b addCurveToPoint:P(0.24, 0.6) controlPoint1:P(0.8, 0.06) controlPoint2:P(0.2, 0.06)]; [b closePath]; [b fill];
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(X + 0.4 * W, Y + 0.76 * W, 0.2 * W, 0.16 * W)] fill];
+        if (has(@"slash")) { UIBezierPath *sl = [UIBezierPath bezierPath]; sl.lineWidth = lw; sl.lineCapStyle = kCGLineCapRound; [sl moveToPoint:P(0.1, 0.1)]; [sl addLineToPoint:P(0.9, 0.9)]; [sl stroke]; }
+    } else if (has(@"hammer")) {
+        [rrect(0.16, 0.12, 0.6, 0.24, 0.06) fill]; line(0.48, 0.36, 0.48, 0.92); b.lineWidth = lw * 1.3; [b stroke];
+    } else if (has(@"chevron.right")) {
+        line(0.36, 0.16, 0.7, 0.5); [b addLineToPoint:P(0.36, 0.84)]; b.lineWidth = lw * 1.2; [b stroke];
+    } else if (has(@"circle")) {
+        UIBezierPath *c = [UIBezierPath bezierPathWithOvalInRect:CGRectMake(X + 0.16 * W, Y + 0.16 * W, 0.68 * W, 0.68 * W)]; c.lineWidth = lw; [c stroke];
+    } else {   // mặc định: lục giác + chấm (kiểu biểu tượng app)
+        UIBezierPath *h = [UIBezierPath bezierPath]; h.lineWidth = lw; h.lineJoinStyle = kCGLineJoinRound;
+        for (int k = 0; k < 6; k++) { CGFloat a = (CGFloat)(-M_PI_2 + k * M_PI / 3); CGPoint pt = P(0.5 + 0.42 * cos(a), 0.5 + 0.42 * sin(a)); if (k == 0) [h moveToPoint:pt]; else [h addLineToPoint:pt]; }
+        [h closePath]; [h stroke];
+        [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(X + 0.38 * W, Y + 0.38 * W, 0.24 * W, 0.24 * W)] fill];
+    }
+}
+
 UIImage *TFTBadgeIcon(NSString *symbol, UIColor *color, CGFloat size) {
     static NSCache *cache;
     static dispatch_once_t once;
@@ -128,12 +306,8 @@ UIImage *TFTBadgeIcon(NSString *symbol, UIColor *color, CGFloat size) {
         [[UIColor colorWithWhite:1 alpha:0.16] setFill];
         [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(-size * 0.3, -size * 0.75, size * 1.6, size * 1.15)] fill];
         CGContextRestoreGState(ctx.CGContext);
-        UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:size * 0.46 weight:UIImageSymbolWeightSemibold];
-        UIImage *glyph = [[UIImage systemImageNamed:symbol withConfiguration:cfg] imageWithTintColor:UIColor.whiteColor renderingMode:UIImageRenderingModeAlwaysOriginal];
-        if (glyph) {
-            CGSize gs = glyph.size;
-            [glyph drawInRect:CGRectMake((size - gs.width) / 2, (size - gs.height) / 2, gs.width, gs.height)];
-        }
+        CGFloat gw = size * 0.56;
+        TFTDrawGlyph(symbol, CGRectMake((size - gw) / 2, (size - gw) / 2, gw, gw), UIColor.whiteColor);
     }];
     img = [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
     [cache setObject:img forKey:key];
@@ -141,8 +315,10 @@ UIImage *TFTBadgeIcon(NSString *symbol, UIColor *color, CGFloat size) {
 }
 
 UIImage *TFTGlyph(NSString *symbol, UIColor *color, CGFloat pointSize) {
-    UIImageSymbolConfiguration *cfg = [UIImageSymbolConfiguration configurationWithPointSize:pointSize weight:UIImageSymbolWeightSemibold];
-    return [[UIImage systemImageNamed:symbol withConfiguration:cfg] imageWithTintColor:color renderingMode:UIImageRenderingModeAlwaysOriginal];
+    CGFloat S = ceil(pointSize * 1.2);
+    UIGraphicsImageRenderer *r = [[UIGraphicsImageRenderer alloc] initWithSize:CGSizeMake(S, S)];
+    UIImage *img = [r imageWithActions:^(UIGraphicsImageRendererContext *ctx) { (void)ctx; TFTDrawGlyph(symbol, CGRectMake(0, 0, S, S), color); }];
+    return [img imageWithRenderingMode:UIImageRenderingModeAlwaysOriginal];
 }
 
 NSAttributedString *TFTRichText(NSString *text, UIFont *font, UIColor *color) {
@@ -769,7 +945,7 @@ static NSArray *StyleColors(NSString *style) {
         [lang setTitleTextAttributes:@{NSFontAttributeName: TFTRoundedFont(19, UIFontWeightBold)} forState:UIControlStateNormal];
         self.navigationItem.rightBarButtonItem = lang;
     } else {
-        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
+        self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:TFTBadgeIcon(@"checkmark", [UIColor colorWithRed:0.2 green:0.75 blue:0.45 alpha:1], 28) style:UIBarButtonItemStylePlain target:self action:@selector(close)];
     }
 
     UISearchController *sc = [[UISearchController alloc] initWithSearchResultsController:nil];
@@ -895,7 +1071,8 @@ static NSArray *StyleColors(NSString *style) {
     cfg.secondaryTextProperties.font = TFTRoundedFont(MAX(13, _fontSize - 5), UIFontWeightRegular);
     cell.contentConfiguration = cfg;
     NSString *pid = [@"preset:" stringByAppendingString:[NSString stringWithUTF8String:p->id] ?: @""];
-    cell.accessoryType = [pid isEqualToString:_selectedId] ? UITableViewCellAccessoryCheckmark : UITableViewCellAccessoryNone;
+    cell.accessoryType = UITableViewCellAccessoryNone;
+    cell.accessoryView = [pid isEqualToString:_selectedId] ? [[UIImageView alloc] initWithImage:TFTBadgeIcon(@"checkmark", [UIColor colorWithRed:0.2 green:0.75 blue:0.45 alpha:1], 24)] : nil;
     return cell;
 }
 

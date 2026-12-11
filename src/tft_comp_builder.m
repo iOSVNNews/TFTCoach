@@ -509,7 +509,7 @@ static NSInteger TierRank(NSString *t) {
     [super viewDidLoad];
     self.view.backgroundColor = BGColor();
     if (self.navigationController.viewControllers.firstObject == self && self.navigationController.presentingViewController)
-        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(close)];
+        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithImage:TFTBadgeIcon(@"xmark", UIColor.systemGrayColor, 28) style:UIBarButtonItemStylePlain target:self action:@selector(close)];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:TFTBadgeIcon(@"plus", [UIColor colorWithRed:0.3 green:0.75 blue:0.45 alpha:1], 28) style:UIBarButtonItemStylePlain target:self action:@selector(newComp)];
 
     _scroll = [UIScrollView new];

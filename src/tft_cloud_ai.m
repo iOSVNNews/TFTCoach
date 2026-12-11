@@ -3,8 +3,10 @@
 #import "tft_comp_views.h"
 #import <Security/Security.h>
 #import <SafariServices/SafariServices.h>
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 NSString *const TFTAISourceChangedNotification = @"TFTAISourceChangedNotification";
+NSString *const TFTLocalModelChangedNotification = @"TFTLocalModelChangedNotification";
 
 static NSString *const kKCService = @"vn.iosvn.tftcoach.ai";
 
@@ -240,6 +242,16 @@ NSString *const TFTAIProbeProgressNotification = @"TFTAIProbeProgressNotificatio
     return a ?: @[];
 }
 
++ (NSString *)fastestModelFor:(TFTAIProvider)p {
+    NSArray *ranked = [self rankedModelsFor:p];
+    for (NSString *m in ranked) {
+        NSString *l = m.lowercaseString;
+        if (Has(l, @"lite") || Has(l, @"nano")) continue;
+        if (Has(l, @"flash") || Has(l, @"mini") || Has(l, @"haiku") || Has(l, @"fast") || Has(l, @"turbo")) return m;
+    }
+    return ranked.firstObject;
+}
+
 + (NSString *)customBaseURL { return [NSUserDefaults.standardUserDefaults stringForKey:@"aiCustomBase"] ?: @""; }
 + (void)setCustomBaseURL:(NSString *)url {
     [NSUserDefaults.standardUserDefaults setObject:[url stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"" forKey:@"aiCustomBase"];
@@ -311,8 +323,9 @@ NSString *const TFTAIProbeProgressNotification = @"TFTAIProbeProgressNotificatio
             NSString *cur = [TFTCloudAI modelFor:p];
             BOOL manual = [NSUserDefaults.standardUserDefaults boolForKey:[@"aiModelManual_" stringByAppendingString:ProvKey(p)]];
             if (!(manual && cur && [ranked containsObject:cur])) {
+                BOOL fast = [NSUserDefaults.standardUserDefaults boolForKey:[@"aiFast_" stringByAppendingString:ProvKey(p)]];
                 [NSUserDefaults.standardUserDefaults setBool:NO forKey:[@"aiModelManual_" stringByAppendingString:ProvKey(p)]];
-                [TFTCloudAI setModel:ranked.firstObject for:p];
+                [TFTCloudAI setModel:fast ? [TFTCloudAI fastestModelFor:p] : ranked.firstObject for:p];
             }
             done(ranked, nil);
         });
@@ -410,13 +423,20 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
     if (p == TFTAIProviderGemini) {
         url = [NSString stringWithFormat:@"https://generativelanguage.googleapis.com/v1beta/models/%@:generateContent?key=%@", model, Enc(key)];
         h = @{};
+        NSMutableDictionary *gc = [@{@"maxOutputTokens": @2048, @"temperature": @0.3} mutableCopy];
+        NSString *lm = model.lowercaseString;
+        if (extras) {   // nghĩ ít để trả lời nhanh trên HUD
+            if (Has(lm, @"gemini-3")) gc[@"thinkingConfig"] = @{@"thinkingLevel": @"low"};
+            else if (Has(lm, @"2.5-pro")) gc[@"thinkingConfig"] = @{@"thinkingBudget": @128};
+            else if (Has(lm, @"2.5")) gc[@"thinkingConfig"] = @{@"thinkingBudget": @0};
+        }
         body = [@{@"systemInstruction": @{@"parts": @[@{@"text": system}]},
                   @"contents": @[@{@"role": @"user", @"parts": @[@{@"text": prompt}]}],
-                  @"generationConfig": @{@"maxOutputTokens": @4096, @"temperature": @0.3}} mutableCopy];
+                  @"generationConfig": gc} mutableCopy];
     } else if (p == TFTAIProviderClaude) {
         url = @"https://api.anthropic.com/v1/messages";
         h = @{@"x-api-key": key, @"anthropic-version": @"2023-06-01"};
-        body = [@{@"model": model, @"max_tokens": @700, @"system": system,
+        body = [@{@"model": model, @"max_tokens": @500, @"system": system,
                   @"messages": @[@{@"role": @"user", @"content": prompt}]} mutableCopy];
     } else {
         url = [OpenAIBase(p) stringByAppendingString:@"/chat/completions"];
@@ -424,11 +444,18 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
         body = [@{@"model": model,
                   @"messages": @[@{@"role": @"system", @"content": system}, @{@"role": @"user", @"content": prompt}]} mutableCopy];
         if (p == TFTAIProviderOpenAI) {
-            body[@"max_completion_tokens"] = @4000;
+            body[@"max_completion_tokens"] = @1500;
             NSString *m = model.lowercaseString;
-            // Model suy luận: nghĩ ít để trả lời nhanh trên HUD.
-            if (extras && ([m hasPrefix:@"gpt-5"] || [m hasPrefix:@"o3"] || [m hasPrefix:@"o4"] || [m hasPrefix:@"o1"])) body[@"reasoning_effort"] = @"low";
-        } else body[@"max_tokens"] = p == TFTAIProviderCustom ? @1500 : @4000;
+            // Model suy luận: nghĩ ít nhất có thể để trả lời nhanh trên HUD.
+            if (extras) {
+                if ([m hasPrefix:@"gpt-5."]) body[@"reasoning_effort"] = @"none";          // GPT-5.1 trở lên
+                else if ([m hasPrefix:@"gpt-5"]) body[@"reasoning_effort"] = @"minimal";
+                else if ([m hasPrefix:@"o1"] || [m hasPrefix:@"o3"] || [m hasPrefix:@"o4"]) body[@"reasoning_effort"] = @"low";
+            }
+        } else {
+            body[@"max_tokens"] = @700;
+            if (extras && p == TFTAIProviderGrok && Has(model.lowercaseString, @"mini")) body[@"reasoning_effort"] = @"low";
+        }
     }
     SendJSON(@"POST", url, h, body, ^(NSInteger status, id json, NSString *err) {
         if (!err) {
@@ -436,7 +463,7 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
             if (t.length) { done(t, nil); return; }
             err = TFTL(@"AI trả về rỗng.", @"Empty answer.");
         }
-        if (extras && status == 400 && (Has(err.lowercaseString, @"reasoning") || Has(err.lowercaseString, @"unsupported"))) {
+        if (extras && status == 400 && (Has(err.lowercaseString, @"reasoning") || Has(err.lowercaseString, @"unsupported") || Has(err.lowercaseString, @"thinking"))) {
             Attempt(p, key, models, idx, NO, system, prompt, done); return;
         }
         if (ModelUnavailable(status, err)) ForgetModel(p, model);
@@ -550,6 +577,9 @@ static BOOL Configured(TFTAIProvider p) {
 
 static BOOL LooksLikeKey(TFTAIProvider p, NSString *s);
 
+@interface TFTLocalModelsViewController : UITableViewController <UIDocumentPickerDelegate>
+@end
+
 @interface TFTAIProviderDetailViewController : UITableViewController <UITextFieldDelegate, SFSafariViewControllerDelegate>
 - (instancetype)initWithProvider:(TFTAIProvider)p;
 @end
@@ -563,7 +593,7 @@ static BOOL LooksLikeKey(TFTAIProvider p, NSString *s);
 - (void)viewDidLoad {
     [super viewDidLoad];
     self.title = TFTL(@"Nguồn AI", @"AI source");
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemDone target:self action:@selector(close)];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithImage:TFTBadgeIcon(@"checkmark", [UIColor colorWithRed:0.2 green:0.75 blue:0.45 alpha:1], 28) style:UIBarButtonItemStylePlain target:self action:@selector(close)];
     self.tableView.rowHeight = UITableViewAutomaticDimension;
     self.tableView.estimatedRowHeight = 72;
     [NSNotificationCenter.defaultCenter addObserver:self.tableView selector:@selector(reloadData) name:TFTAISourceChangedNotification object:nil];
@@ -595,7 +625,9 @@ static BOOL LooksLikeKey(TFTAIProvider p, NSString *s);
     c.detailTextLabel.numberOfLines = 2;
     BOOL active = [TFTCloudAI provider] == p;
     if (p == TFTAIProviderLocal) {
-        c.detailTextLabel.text = TFTL(@"Model TFT-Qwen chạy ngay trên iPhone", @"TFT-Qwen model on your iPhone");
+        NSString *sel = [NSUserDefaults.standardUserDefaults stringForKey:@"localModelFile"];
+        c.detailTextLabel.text = sel.length ? [NSString stringWithFormat:TFTL(@"Model: %@", @"Model: %@"), sel.stringByDeletingPathExtension]
+                                            : TFTL(@"TFT-Qwen hoặc model .gguf của bạn", @"TFT-Qwen or your own .gguf model");
         c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
     } else if (Configured(p)) {
         c.detailTextLabel.text = [NSString stringWithFormat:TFTL(@"Đã kết nối · %@", @"Connected · %@"), [TFTCloudAI modelFor:p]];
@@ -611,7 +643,7 @@ static BOOL LooksLikeKey(TFTAIProvider p, NSString *s);
     }
     if (active) {
         c.accessoryView = [[UIImageView alloc] initWithImage:TFTBadgeIcon(@"checkmark", [UIColor colorWithRed:0.2 green:0.75 blue:0.45 alpha:1], 28)];
-    } else c.accessoryType = p == TFTAIProviderLocal ? UITableViewCellAccessoryNone : UITableViewCellAccessoryDisclosureIndicator;
+    } else c.accessoryView = [[UIImageView alloc] initWithImage:TFTBadgeIcon(@"chevron.right", UIColor.systemGrayColor, 22)];
     return c;
 }
 
@@ -621,13 +653,14 @@ static BOOL LooksLikeKey(TFTAIProvider p, NSString *s);
     if (Configured(p)) [TFTCloudAI setProvider:p];
     [tv reloadData];
     if (p != TFTAIProviderLocal) [self.navigationController pushViewController:[[TFTAIProviderDetailViewController alloc] initWithProvider:p] animated:YES];
+    else [self.navigationController pushViewController:[TFTLocalModelsViewController new] animated:YES];
 }
 
 @end
 
 #pragma mark Chi tiết một nguồn
 
-typedef NS_ENUM(NSInteger, TFTDetailSection) { TFTSecLogin, TFTSecServer, TFTSecKey, TFTSecConnect, TFTSecModels, TFTSecActions };
+typedef NS_ENUM(NSInteger, TFTDetailSection) { TFTSecLogin, TFTSecServer, TFTSecKey, TFTSecConnect, TFTSecSpeed, TFTSecModels, TFTSecActions };
 
 @implementation TFTAIProviderDetailViewController {
     TFTAIProvider _p;
@@ -673,7 +706,7 @@ typedef NS_ENUM(NSInteger, TFTDetailSection) { TFTSecLogin, TFTSecServer, TFTSec
     if (_p != TFTAIProviderCustom) [s addObject:@(TFTSecLogin)];
     if (_p == TFTAIProviderCustom) [s addObject:@(TFTSecServer)];
     [s addObjectsFromArray:@[@(TFTSecKey), @(TFTSecConnect)]];
-    if ([TFTCloudAI rankedModelsFor:_p].count) [s addObject:@(TFTSecModels)];
+    if ([TFTCloudAI rankedModelsFor:_p].count) { [s addObject:@(TFTSecSpeed)]; [s addObject:@(TFTSecModels)]; }
     if (Configured(_p)) [s addObject:@(TFTSecActions)];
     _sections = s;
     [self.tableView reloadData];
@@ -708,6 +741,7 @@ typedef NS_ENUM(NSInteger, TFTDetailSection) { TFTSecLogin, TFTSecServer, TFTSec
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s {
     switch ([self kind:s]) {
         case TFTSecLogin: return 1;
+        case TFTSecSpeed: return 2;
         case TFTSecServer: return 3;
         case TFTSecKey: return 2;
         case TFTSecConnect: return _status.length ? 2 : 1;
@@ -719,9 +753,10 @@ typedef NS_ENUM(NSInteger, TFTDetailSection) { TFTSecLogin, TFTSecServer, TFTSec
 
 - (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s {
     switch ([self kind:s]) {
-        case TFTSecLogin: return TFTL(@"Tài khoản", @"Account");
+        case TFTSecLogin: return @"API key";
+        case TFTSecSpeed: return TFTL(@"Ưu tiên", @"Priority");
         case TFTSecServer: return TFTL(@"Máy chủ (chuẩn OpenAI)", @"Server (OpenAI-compatible)");
-        case TFTSecKey: return _p == TFTAIProviderCustom ? @"API key" : TFTL(@"Hoặc dán key có sẵn", @"Or paste an existing key");
+        case TFTSecKey: return _p == TFTAIProviderCustom ? @"API key" : nil;
         case TFTSecConnect: return nil;
         case TFTSecModels: return TFTL(@"Model key này dùng được", @"Models this key can use");
         case TFTSecActions: return nil;
@@ -731,7 +766,7 @@ typedef NS_ENUM(NSInteger, TFTDetailSection) { TFTSecLogin, TFTSecServer, TFTSec
 
 - (NSString *)tableView:(UITableView *)tv titleForFooterInSection:(NSInteger)s {
     if ([self kind:s] == TFTSecLogin)
-        return [NSString stringWithFormat:TFTL(@"Mở trang %@ ngay trong app: đăng nhập tài khoản, bấm tạo key rồi bấm sao chép. Đóng trang là app tự nhận key và kết nối.", @"Opens %@ in the app: sign in, create a key and copy it. Close the page and the app picks up the key and connects."), ProvShort(_p)];
+        return TFTL(@"Tạo key trên trang của hãng rồi bấm sao chép. Bấm Xong để quay lại: app tự nhận key và kết nối.", @"Create a key on the provider's page and copy it. Tap Done: the app picks up the key and connects.");
     if ([self kind:s] != TFTSecKey) return nil;
     switch (_p) {
         case TFTAIProviderOpenAI: return TFTL(@"Tạo key ở platform.openai.com › API keys. Tài khoản API cần nạp tiền.", @"Create a key at platform.openai.com › API keys. Needs API credit.");
@@ -756,14 +791,27 @@ typedef NS_ENUM(NSInteger, TFTDetailSection) { TFTSecLogin, TFTSecServer, TFTSec
     switch ([self kind:ip.section]) {
         case TFTSecLogin: {
             UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-            c.imageView.image = ProvIcon(_p);
-            c.textLabel.text = [NSString stringWithFormat:TFTL(@"Đăng nhập %@", @"Sign in to %@"), ProvShort(_p)];
+            c.imageView.image = TFTBadgeIcon(@"key.fill", [UIColor colorWithRed:0.95 green:0.65 blue:0.2 alpha:1], 30);
+            c.textLabel.text = TFTL(@"Lấy API key", @"Get an API key");
             c.textLabel.font = F(19, UIFontWeightBold);
             c.textLabel.textColor = tint;
-            c.detailTextLabel.text = TFTL(@"Lấy key bằng tài khoản của bạn", @"Get a key with your account");
+            c.detailTextLabel.text = _p == TFTAIProviderGemini ? TFTL(@"Miễn phí ở Google AI Studio", @"Free at Google AI Studio") : TFTL(@"Mở trang tạo key của hãng", @"Open the provider's key page");
             c.detailTextLabel.font = F(15, UIFontWeightRegular);
             c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
-            c.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+            c.accessoryView = [[UIImageView alloc] initWithImage:TFTBadgeIcon(@"chevron.right", UIColor.systemGrayColor, 22)];
+            return c;
+        }
+        case TFTSecSpeed: {
+            BOOL fast = [NSUserDefaults.standardUserDefaults boolForKey:[@"aiFast_" stringByAppendingString:ProvKey(_p)]];
+            BOOL on = (ip.row == 1) == fast;
+            UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+            c.imageView.image = TFTBadgeIcon(ip.row == 0 ? @"brain" : @"bolt.fill", ip.row == 0 ? UIColor.systemPurpleColor : UIColor.systemOrangeColor, 30);
+            c.textLabel.text = ip.row == 0 ? TFTL(@"Thông minh nhất", @"Smartest") : TFTL(@"Nhanh nhất", @"Fastest");
+            c.textLabel.font = F(18, UIFontWeightSemibold);
+            c.detailTextLabel.text = ip.row == 0 ? TFTL(@"Model cao nhất, nghĩ ít để vẫn nhanh", @"Best model, light thinking") : TFTL(@"Model nhẹ (Flash, mini, Haiku…), trả lời 1–3 giây", @"Light model (Flash, mini, Haiku…), 1–3 s answers");
+            c.detailTextLabel.font = F(14, UIFontWeightRegular);
+            c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+            if (on) c.accessoryView = [[UIImageView alloc] initWithImage:TFTBadgeIcon(@"checkmark", [UIColor colorWithRed:0.2 green:0.75 blue:0.45 alpha:1], 24)];
             return c;
         }
         case TFTSecServer:
@@ -814,6 +862,16 @@ typedef NS_ENUM(NSInteger, TFTDetailSection) { TFTSecLogin, TFTSecServer, TFTSec
     [self.view endEditing:YES];
     switch ([self kind:ip.section]) {
         case TFTSecLogin: [self openLogin]; break;
+        case TFTSecSpeed: {
+            BOOL fast = ip.row == 1;
+            [NSUserDefaults.standardUserDefaults setBool:fast forKey:[@"aiFast_" stringByAppendingString:ProvKey(_p)]];
+            NSString *m = fast ? [TFTCloudAI fastestModelFor:_p] : [TFTCloudAI rankedModelsFor:_p].firstObject;
+            if (m) [TFTCloudAI setModel:m for:_p];
+            [NSUserDefaults.standardUserDefaults setBool:fast forKey:[@"aiModelManual_" stringByAppendingString:ProvKey(_p)]];
+            [TFTCloudAI setProvider:_p];
+            [self setStatus:[NSString stringWithFormat:TFTL(@"Đang dùng: %@", @"Using: %@"), m ?: @"?"] color:UIColor.systemGreenColor];
+            break;
+        }
         case TFTSecServer: if (ip.row == 1) [self pickPreset]; break;
         case TFTSecKey:
             if (ip.row == 1) {
@@ -873,7 +931,7 @@ typedef NS_ENUM(NSInteger, TFTDetailSection) { TFTSecLogin, TFTSecServer, TFTSec
     sv.delegate = self;
     sv.dismissButtonStyle = SFSafariViewControllerDismissButtonStyleDone;
     [self presentViewController:sv animated:YES completion:nil];
-    [self setStatus:TFTL(@"Đăng nhập, tạo key rồi bấm sao chép. Xong bấm “Xong” để quay lại.", @"Sign in, create a key and copy it, then tap “Done”.") color:UIColor.secondaryLabelColor];
+    [self setStatus:TFTL(@"Tạo key rồi bấm sao chép, sau đó bấm “Xong” để quay lại.", @"Create a key and copy it, then tap “Done”.") color:UIColor.secondaryLabelColor];
 }
 
 static BOOL LooksLikeKey(TFTAIProvider p, NSString *s) {
@@ -958,6 +1016,148 @@ static BOOL LooksLikeKey(TFTAIProvider p, NSString *s) {
     if ([TFTCloudAI provider] == _p) [TFTCloudAI setProvider:TFTAIProviderLocal];
     _keyCell.field.text = @"";
     [self setStatus:TFTL(@"Đã đăng xuất. Đang dùng AI trong máy.", @"Signed out. Using on-device AI.") color:UIColor.secondaryLabelColor];
+}
+
+@end
+
+
+#pragma mark Model trong máy (TFT-Qwen + model cá nhân .gguf)
+
+@implementation TFTLocalModelsViewController {
+    NSArray<NSString *> *_files;
+    NSString *_note;
+}
+
+- (instancetype)init { return [super initWithStyle:UITableViewStyleInsetGrouped]; }
+
+- (NSURL *)docs { return [NSFileManager.defaultManager URLsForDirectory:NSDocumentDirectory inDomains:NSUserDomainMask].firstObject; }
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.title = TFTL(@"AI trong máy", @"On-device AI");
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 64;
+    [self reload];
+}
+
+- (void)reload {
+    NSMutableArray *f = [NSMutableArray array];
+    for (NSString *n in [NSFileManager.defaultManager contentsOfDirectoryAtPath:[self docs].path error:nil])
+        if ([n.pathExtension.lowercaseString isEqualToString:@"gguf"]) [f addObject:n];
+    [f sortUsingSelector:@selector(localizedCaseInsensitiveCompare:)];
+    _files = f;
+    [self.tableView reloadData];
+}
+
+- (NSString *)selected {
+    NSString *s = [NSUserDefaults.standardUserDefaults stringForKey:@"localModelFile"];
+    if (s.length && [_files containsObject:s]) return s;
+    return [_files containsObject:@"tft-qwen3-0.6b-q8_0.gguf"] ? @"tft-qwen3-0.6b-q8_0.gguf" : _files.firstObject;
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tv { return 2; }
+- (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s { return s == 0 ? MAX(1, (NSInteger)_files.count) : 1; }
+- (NSString *)tableView:(UITableView *)tv titleForHeaderInSection:(NSInteger)s { return s == 0 ? TFTL(@"Model trong máy", @"Models on this phone") : nil; }
+- (NSString *)tableView:(UITableView *)tv titleForFooterInSection:(NSInteger)s {
+    if (s == 0) return _note;
+    return TFTL(@"Nhận mọi model định dạng .gguf (Qwen, Llama, Gemma, Mistral, Phi, DeepSeek…), cả bản lượng tử hoá Q4, Q5, Q8. File .safetensors, .bin, .pt, .onnx, .mlmodel phải đổi sang .gguf trước. iPhone 6 GB RAM chạy tốt model ≤ 3B (Q4).",
+                @"Accepts any .gguf model (Qwen, Llama, Gemma, Mistral, Phi, DeepSeek…), including Q4/Q5/Q8 quantizations. Convert .safetensors/.bin/.pt/.onnx/.mlmodel to .gguf first. 6 GB iPhones run ≤ 3B (Q4) models well.");
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tv cellForRowAtIndexPath:(NSIndexPath *)ip {
+    UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
+    c.textLabel.font = F(18, UIFontWeightSemibold);
+    c.detailTextLabel.font = F(14, UIFontWeightRegular);
+    c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+    if (ip.section == 1) {
+        c.imageView.image = TFTBadgeIcon(@"plus", [UIColor colorWithRed:0.3 green:0.75 blue:0.45 alpha:1], 30);
+        c.textLabel.text = TFTL(@"Thêm model .gguf của bạn", @"Add your own .gguf model");
+        c.textLabel.textColor = self.view.tintColor;
+        c.detailTextLabel.text = TFTL(@"Chọn file trong app Tệp, iCloud, Google Drive…", @"Pick from Files, iCloud, Google Drive…");
+        return c;
+    }
+    if (!_files.count) {
+        c.textLabel.text = TFTL(@"Chưa có model", @"No model yet");
+        c.detailTextLabel.text = TFTL(@"Tải TFT-Qwen ở tab HUD & AI hoặc thêm model của bạn", @"Download TFT-Qwen in HUD & AI or add your own");
+        c.selectionStyle = UITableViewCellSelectionStyleNone;
+        return c;
+    }
+    NSString *f = _files[ip.row];
+    BOOL tft = [f isEqualToString:@"tft-qwen3-0.6b-q8_0.gguf"];
+    long long size = [[NSFileManager.defaultManager attributesOfItemAtPath:[[self docs].path stringByAppendingPathComponent:f] error:nil] fileSize];
+    c.imageView.image = ProvIcon(TFTAIProviderLocal);
+    c.textLabel.text = tft ? TFTL(@"TFT Coach (TFT-Qwen 0.6B)", @"TFT Coach (TFT-Qwen 0.6B)") : f.stringByDeletingPathExtension;
+    c.textLabel.numberOfLines = 2;
+    c.detailTextLabel.text = [NSString stringWithFormat:@"%@%.0f MB", tft ? TFTL(@"Mặc định · ", @"Default · ") : @"", size / 1048576.0];
+    if ([f isEqualToString:[self selected]]) c.accessoryView = [[UIImageView alloc] initWithImage:TFTBadgeIcon(@"checkmark", [UIColor colorWithRed:0.2 green:0.75 blue:0.45 alpha:1], 24)];
+    return c;
+}
+
+- (void)tableView:(UITableView *)tv didSelectRowAtIndexPath:(NSIndexPath *)ip {
+    [tv deselectRowAtIndexPath:ip animated:YES];
+    if (ip.section == 1) {
+        UTType *gguf = [UTType typeWithFilenameExtension:@"gguf"];
+        UIDocumentPickerViewController *dp = [[UIDocumentPickerViewController alloc] initForOpeningContentTypes:gguf ? @[gguf, UTTypeData] : @[UTTypeData] asCopy:YES];
+        dp.delegate = self;
+        [self presentViewController:dp animated:YES completion:nil];
+        return;
+    }
+    if (!_files.count) return;
+    [NSUserDefaults.standardUserDefaults setObject:_files[ip.row] forKey:@"localModelFile"];
+    [TFTCloudAI setProvider:TFTAIProviderLocal];
+    [NSNotificationCenter.defaultCenter postNotificationName:TFTLocalModelChangedNotification object:nil];
+    _note = TFTL(@"Đang nạp model đã chọn…", @"Loading the selected model…");
+    [self reload];
+}
+
+- (UISwipeActionsConfiguration *)tableView:(UITableView *)tv trailingSwipeActionsConfigurationForRowAtIndexPath:(NSIndexPath *)ip {
+    if (ip.section != 0 || !_files.count) return nil;
+    NSString *f = _files[ip.row];
+    UIContextualAction *del = [UIContextualAction contextualActionWithStyle:UIContextualActionStyleDestructive title:TFTL(@"Xoá", @"Delete")
+                                                                   handler:^(UIContextualAction *a, UIView *v, void (^done)(BOOL)) {
+        [NSFileManager.defaultManager removeItemAtPath:[[self docs].path stringByAppendingPathComponent:f] error:nil];
+        if ([[NSUserDefaults.standardUserDefaults stringForKey:@"localModelFile"] isEqualToString:f]) {
+            [NSUserDefaults.standardUserDefaults removeObjectForKey:@"localModelFile"];
+            [NSNotificationCenter.defaultCenter postNotificationName:TFTLocalModelChangedNotification object:nil];
+        }
+        [self reload];
+        done(YES);
+    }];
+    return [UISwipeActionsConfiguration configurationWithActions:@[del]];
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *src = urls.firstObject;
+    if (!src) return;
+    if (![src.pathExtension.lowercaseString isEqualToString:@"gguf"]) {
+        _note = TFTL(@"Chỉ nhận file đuôi .gguf. Hãy đổi model sang .gguf trước.", @"Only .gguf files. Convert the model to .gguf first.");
+        [self.tableView reloadData];
+        return;
+    }
+    _note = TFTL(@"Đang chép model vào app…", @"Copying the model…");
+    [self.tableView reloadData];
+    NSString *fname = [[src.lastPathComponent componentsSeparatedByCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"/:\\"]] componentsJoinedByString:@"_"];
+    NSURL *dest = [[self docs] URLByAppendingPathComponent:fname];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BOOL access = [src startAccessingSecurityScopedResource];
+        NSError *err = nil;
+        [NSFileManager.defaultManager removeItemAtURL:dest error:nil];
+        BOOL ok = [NSFileManager.defaultManager moveItemAtURL:src toURL:dest error:&err] || [NSFileManager.defaultManager copyItemAtURL:src toURL:dest error:&err];
+        if (access) [src stopAccessingSecurityScopedResource];
+        long long size = [[NSFileManager.defaultManager attributesOfItemAtPath:dest.path error:nil] fileSize];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (!ok || size < 20 * 1024 * 1024) {
+                [NSFileManager.defaultManager removeItemAtURL:dest error:nil];
+                self->_note = ok ? TFTL(@"File quá nhỏ, không phải model đầy đủ.", @"File too small to be a full model.") : err.localizedDescription;
+            } else {
+                [NSUserDefaults.standardUserDefaults setObject:fname forKey:@"localModelFile"];
+                [TFTCloudAI setProvider:TFTAIProviderLocal];
+                [NSNotificationCenter.defaultCenter postNotificationName:TFTLocalModelChangedNotification object:nil];
+                self->_note = [NSString stringWithFormat:TFTL(@"Đã thêm %@ và đang dùng model này.", @"Added %@ and using it."), fname.stringByDeletingPathExtension];
+            }
+            [self reload];
+        });
+    });
 }
 
 @end

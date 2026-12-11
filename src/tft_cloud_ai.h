@@ -13,6 +13,7 @@ typedef NS_ENUM(NSInteger, TFTAIProvider) {
 };
 
 extern NSString *const TFTAISourceChangedNotification;
+extern NSString *const TFTLocalModelChangedNotification;   // đổi model .gguf trong máy
 
 @interface TFTCloudAI : NSObject
 + (TFTAIProvider)provider;
@@ -25,6 +26,8 @@ extern NSString *const TFTAISourceChangedNotification;
 + (NSArray<NSString *> *)rankedModelsFor:(TFTAIProvider)p;
 // Địa chỉ máy chủ của nguồn Tuỳ chỉnh, vd https://openrouter.ai/api/v1
 + (NSString *)customBaseURL;
+// Model nhẹ nhanh nhất trong danh sách dùng được (Flash, mini, Haiku…).
++ (NSString *)fastestModelFor:(TFTAIProvider)p;
 + (void)setCustomBaseURL:(NSString *)url;
 // Dòng ngắn mô tả nguồn đang dùng, ví dụ "Gemini · gemini-3-pro".
 + (NSString *)summary;

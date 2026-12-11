@@ -772,7 +772,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     [follow setTitleTextAttributes:@{NSFontAttributeName: TFTRoundedFont(18, UIFontWeightBold)} forState:UIControlStateNormal];
     self.navigationItem.rightBarButtonItem = follow;
     if (self.navigationController.viewControllers.firstObject == self) {
-        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemClose target:self action:@selector(closeTapped)];
+        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithImage:TFTBadgeIcon(@"xmark", UIColor.systemGrayColor, 28) style:UIBarButtonItemStylePlain target:self action:@selector(closeTapped)];
     }
 
     UIScrollView *scroll = [UIScrollView new];

@@ -92,13 +92,24 @@ extern "C" int tft_engine_generate(tft_engine *e, const char *system_prompt, con
         return -1;
     }
 
-    // Qwen3 chat template (ChatML), thinking enabled as in training.
+    // Mẫu hội thoại: model của người dùng (Llama, Gemma, Mistral, Phi…) dùng mẫu gắn sẵn trong file GGUF;
+    // model TFT-Qwen (ChatML) và model không rõ mẫu thì dùng ChatML như lúc huấn luyện.
     std::string prompt;
-    prompt += "<|im_start|>system\n";
-    prompt += system_prompt ? system_prompt : "";
-    prompt += "<|im_end|>\n<|im_start|>user\n";
-    prompt += user_prompt ? user_prompt : "";
-    prompt += "<|im_end|>\n<|im_start|>assistant\n";
+    const char *tmpl = llama_model_chat_template(e->model, nullptr);
+    if (tmpl && !strstr(tmpl, "<|im_start|>")) {
+        llama_chat_message msgs[2] = {{"system", system_prompt ? system_prompt : ""}, {"user", user_prompt ? user_prompt : ""}};
+        std::vector<char> buf(8192 + (system_prompt ? strlen(system_prompt) : 0) + (user_prompt ? strlen(user_prompt) : 0));
+        int len = llama_chat_apply_template(tmpl, msgs, 2, true, buf.data(), (int32_t)buf.size());
+        if (len > (int)buf.size()) { buf.resize(len + 1); len = llama_chat_apply_template(tmpl, msgs, 2, true, buf.data(), (int32_t)buf.size()); }
+        if (len > 0) prompt.assign(buf.data(), len);
+    }
+    if (prompt.empty()) {
+        prompt += "<|im_start|>system\n";
+        prompt += system_prompt ? system_prompt : "";
+        prompt += "<|im_end|>\n<|im_start|>user\n";
+        prompt += user_prompt ? user_prompt : "";
+        prompt += "<|im_end|>\n<|im_start|>assistant\n";
+    }
 
     std::vector<llama_token> tokens(prompt.size() + 16);
     int n = llama_tokenize(e->vocab, prompt.c_str(), (int32_t)prompt.size(), tokens.data(), (int32_t)tokens.size(), false, true);
