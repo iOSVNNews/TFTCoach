@@ -62,6 +62,11 @@ NSArray<NSString *> *TFTMetaAdvice(TFTMetaComp *_Nullable comp, TFTCompGuide *_N
 @property (nonatomic, copy) NSString *forUnits;
 @end
 NSArray<TFTCarouselPick *> *TFTCarouselPriority(TFTMetaComp *comp);
+// Vòng đi chợ (2-4, 3-4, 4-4…)?
+BOOL TFTIsCarouselRound(NSString *_Nullable round);
+// "Lấy Kiếm B.F (cho Jinx) › Cung Gỗ › …" và tướng nên bắt.
+NSString *TFTCarouselItemsLine(TFTMetaComp *comp, NSUInteger maxN);
+NSString *TFTCarouselUnitsLine(TFTMetaComp *comp);
 
 // Lộ trình theo vòng: @[@{@"round": @"2-1", @"text": @"…", @"kind": @"augment|level|roll|carousel|tip"}]
 NSArray<NSDictionary<NSString *, NSString *> *> *TFTRoundPlan(TFTMetaComp *comp, TFTCompGuide *_Nullable guide);

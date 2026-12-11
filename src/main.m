@@ -297,6 +297,11 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     NSTimer *_autoAITimer;
     TFTGenJob *_currentJob;
     BOOL _autoPiPTried;
+    NSInteger _gameWins, _gameLosses;     // thắng/thua vòng trong trận đang chơi (Live tự ghi)
+    NSString *_lastResultRound;
+    BOOL _placementSaved;
+    NSString *_lastLiveRound;
+    BOOL _wasInMatch;
     BOOL _autoAI;
     BOOL _autoAIRunning;
     UIButton *_autoAIButton;
@@ -337,6 +342,11 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         }
         _alertsEnabled = ([ud objectForKey:@"alertsEnabled"] != nil) ? [ud boolForKey:@"alertsEnabled"] : YES;
         _autoAI = YES;   // chỉ còn chế độ tự động (đã bỏ nhập thủ công)
+        NSDictionary *wl = [ud dictionaryForKey:@"gameWL"];
+        _gameWins = [wl[@"w"] integerValue];
+        _gameLosses = [wl[@"l"] integerValue];
+        _lastResultRound = wl[@"r"];
+        _placementSaved = [wl[@"p"] boolValue];
         atomic_store(&_stop, false);
 
         tft_predictor_init(&_predictor);
@@ -1319,12 +1329,73 @@ static bool OnPiece(const char *utf8, void *user) {
     NSString *r = [st[@"round"] isKindOfClass:NSString.class] ? st[@"round"] : nil;
     NSInteger g = st[@"gold"] ? [st[@"gold"] integerValue] : -1;
     NSInteger l = st[@"level"] ? [st[@"level"] integerValue] : -1;
-    [_statePanel applyScreenRound:r gold:g level:l];
+    // Trận mới: vòng quay về 1-x sau khi đã chơi tới vòng 2 trở lên.
+    if (r && [r hasPrefix:@"1-"] && _lastLiveRound && ![_lastLiveRound hasPrefix:@"1-"]) {
+        _gameWins = _gameLosses = 0;
+        _lastResultRound = nil;
+        _placementSaved = NO;
+        _hudAIText = nil;
+        _autoFullAnswer = nil;
+    }
+    if (r) _lastLiveRound = r;
+    NSString *res = st[@"result"], *resRound = st[@"resultRound"];
+    if ([res isKindOfClass:NSString.class] && [resRound isKindOfClass:NSString.class] && ![resRound isEqualToString:_lastResultRound]) {
+        _lastResultRound = resRound;
+        BOOL won = [res isEqualToString:@"win"];
+        if (won) _gameWins++; else _gameLosses++;
+        _parsed = tft_parse_state_text(_input.text.UTF8String ?: "");
+        tft_predictor_record_round(&_predictor, &_parsed, won);
+        [self savePredictorState];
+    }
+    NSInteger place = [st[@"placement"] integerValue];
+    if (place >= 1 && place <= 8 && !_placementSaved) {
+        _placementSaved = YES;
+        [self savePlacement:place];
+        [self flashStatus:[NSString stringWithFormat:TFTL(@"Đã tự ghi kết quả trận: hạng %ld.", @"Game result saved: #%ld."), (long)place]];
+    }
+    [NSUserDefaults.standardUserDefaults setObject:@{@"w": @(_gameWins), @"l": @(_gameLosses), @"r": _lastResultRound ?: @"", @"p": @(_placementSaved)} forKey:@"gameWL"];
+    BOOL changedPanel = [_statePanel applyScreenRound:r gold:g level:l];   // tự làm mới HUD nếu có thay đổi
+    BOOL nowIn = [self inMatch];
+    if (!changedPanel && (nowIn != _wasInMatch || [st[@"changed"] boolValue])) [self refreshHUDFromState];
+    _wasInMatch = nowIn;
     // Vừa bắt đầu Live trong app → tự bật HUD nổi để khi sang game vẫn thấy hướng dẫn.
     if (!_pip.isActive && !_autoPiPTried && UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
         _autoPiPTried = YES;
         if ([_pip startPiPWithError:nil]) [self updatePiPButton:YES];
     }
+}
+
+// Đang trong trận = Live đang chạy và vừa đọc được vòng đấu.
+- (BOOL)inMatch {
+    TFTScreenLink *L = [TFTScreenLink shared];
+    return L.live && CFAbsoluteTimeGetCurrent() - L.lastTime < 20 && [L.lastState[@"round"] isKindOfClass:NSString.class];
+}
+
+- (void)savePlacement:(NSInteger)place {
+    NSMutableArray *h = [[NSUserDefaults.standardUserDefaults arrayForKey:@"placements"] mutableCopy] ?: [NSMutableArray array];
+    [h addObject:@(place)];
+    while (h.count > 100) [h removeObjectAtIndex:0];
+    [NSUserDefaults.standardUserDefaults setObject:h forKey:@"placements"];
+    _parsed = tft_parse_state_text(_input.text.UTF8String ?: "");
+    tft_predictor_record_match(&_predictor, &_parsed, (int)place, 0);
+    [self savePredictorState];
+}
+
+// "Ván này 3T–2B (60%) · 12 trận: hạng TB 4.1 · Top4 58% · Top1 2"
+- (NSString *)statsLine {
+    NSMutableArray *f = [NSMutableArray array];
+    NSInteger n = _gameWins + _gameLosses;
+    if (n > 0) [f addObject:[NSString stringWithFormat:TFTL(@"Ván này %ldT–%ldB (%.0f%% thắng)", @"This game %ldW–%ldL (%.0f%% won)"),
+                             (long)_gameWins, (long)_gameLosses, 100.0 * _gameWins / n]];
+    NSArray *h = [NSUserDefaults.standardUserDefaults arrayForKey:@"placements"];
+    if (h.count) {
+        double sum = 0; NSInteger top4 = 0, top1 = 0;
+        for (NSNumber *x in h) { sum += x.doubleValue; if (x.integerValue <= 4) top4++; if (x.integerValue == 1) top1++; }
+        [f addObject:[NSString stringWithFormat:TFTL(@"%lu trận: hạng TB %.1f · Top4 %.0f%% · Top1 %ld", @"%lu games: avg #%.1f · Top4 %.0f%% · Top1 %ld"),
+                      (unsigned long)h.count, sum / h.count, 100.0 * top4 / h.count, (long)top1]];
+        [f addObject:[NSString stringWithFormat:TFTL(@"trận trước #%@", @"last #%@"), h.lastObject]];
+    }
+    return [f componentsJoinedByString:@" · "];
 }
 
 - (void)quickStateChanged {
@@ -1418,6 +1489,21 @@ static bool OnPiece(const char *utf8, void *user) {
     m.level = _parsed.valid && _parsed.level > 0 ? _parsed.level : _statePanel.level;
     m.previewLevel = (_hudLevel > 0 && _hudLevel != m.level) ? _hudLevel : 0;
     m.live = [TFTScreenLink shared].live;
+    m.footer = [self statsLine];
+    if (![self inMatch]) {
+        m.round = nil; m.gold = -1; m.level = 0; m.previewLevel = 0;
+        m.alert = TFTL(@"Chưa có thông tin trận", @"No game info yet");
+        m.alertColor = [UIColor colorWithWhite:0.75 alpha:1];
+        m.metaLine = TFTL(@"Bật Live rồi vào trận — HUD tự bắt vòng, vàng và bắt đầu hướng dẫn", @"Start Live and join a game — the HUD picks up stage and gold and starts guiding");
+        m.decision = @"";
+        return m;
+    }
+    if (_selectedComp && TFTIsCarouselRound(m.round)) {
+        m.alert = [NSString stringWithFormat:TFTL(@"🎠 Đi chợ: %@", @"🎠 Carousel: %@"), TFTCarouselItemsLine(_selectedComp, 3)];
+        m.alertColor = [UIColor colorWithRed:1.0 green:0.72 blue:0.38 alpha:1];
+        NSString *u = TFTCarouselUnitsLine(_selectedComp);
+        if (u.length) [shortAdv insertObject:[NSString stringWithFormat:TFTL(@"🎯 Tướng nên bắt: %@", @"🎯 Grab: %@"), u] atIndex:0];
+    }
     if (!_selectedComp) m.alert = TFTL(@"Chưa chọn đội — mở app chọn đội meta", @"No comp yet — open the app to pick one");
     // Chỉ giữ 1 mốc kế tiếp + 1 gợi ý mua/bán cho đỡ rối.
     if (shortAdv.count > 2) [shortAdv removeObjectsInRange:NSMakeRange(2, shortAdv.count - 2)];
@@ -1557,6 +1643,12 @@ static bool OnPiece(const char *utf8, void *user) {
     _autoInfo.text = [NSString stringWithFormat:TFTL(@"AI tự hỏi theo: %@ · Lv%ld. Tự chạy lại 3 giây sau mỗi lần bạn đổi cấp, đổi đội hoặc sửa ván.",
                                                     @"AI asks about: %@ · Lv%ld. Re-runs 3 seconds after you change level, comp or game state."),
                       comp, (long)[self effectiveLevel]];
+    if (![self inMatch]) {
+        _autoInfo.text = TFTL(@"AI chỉ hướng dẫn khi đang trong trận (bật Live ở mục Ván của bạn).", @"AI only guides during a game (start Live in Your game).");
+        _autoAnswer.text = TFTL(@"Chưa có thông tin trận. Bật Live rồi vào trận, AI sẽ tự bắt vòng, vàng, cấp và bắt đầu hướng dẫn.",
+                                @"No game info yet. Start Live and join a game; AI will pick up stage, gold, level and start guiding.");
+        return;
+    }
     if (_autoAIRunning) _autoAnswer.text = TFTL(@"Đang nghĩ…", @"Thinking…");
     else if (_autoFullAnswer.length) _autoAnswer.text = _autoFullAnswer;
     else if (!_engine) _autoAnswer.text = TFTL(@"Đang chờ model AI sẵn sàng…", @"Waiting for the AI model…");
@@ -1599,7 +1691,7 @@ static bool OnPiece(const char *utf8, void *user) {
 
 // Chờ 3 giây sau thay đổi cuối rồi mới chạy (đỡ tốn pin khi đang gõ).
 - (void)scheduleAutoAI {
-    if (!_autoAI || !_selectedComp || !_engine) return;
+    if (!_autoAI || !_selectedComp || !_engine || ![self inMatch]) return;
     NSString *key = [self autoAIKey];
     if ([key isEqualToString:_lastAIKey]) return;
     [_autoAITimer invalidate];
@@ -1612,6 +1704,7 @@ static bool OnPiece(const char *utf8, void *user) {
 
 - (void)runAutoAI {
     if (!_autoAI || !_selectedComp || !_engine) return;
+    if (![self inMatch]) { [self updateAutoBox]; return; }   // chưa vào trận: không hướng dẫn
     // Khi ở nền chỉ chạy lúc đang Live (AI chuyển sang CPU); không Live thì đợi quay lại app.
     BOOL active = UIApplication.sharedApplication.applicationState == UIApplicationStateActive;
     if ((!active && ![TFTScreenLink shared].live) || _busy) {
@@ -1623,7 +1716,13 @@ static bool OnPiece(const char *utf8, void *user) {
     if ([key isEqualToString:_lastAIKey]) return;
     _lastAIKey = key;
     TFTCompGuide *guide = _guide ?: [TFTMetaStore.shared fallbackGuideForComp:_selectedComp];
-    NSString *prompt = [TFTLevelPrompt(_selectedComp, guide, [self effectiveLevel]) stringByAppendingString:
+    NSString *basePrompt = TFTLevelPrompt(_selectedComp, guide, [self effectiveLevel]);
+    if (TFTIsCarouselRound(_statePanel.round)) {
+        basePrompt = [NSString stringWithFormat:TFTL(@"Đang ở vòng đi chợ %@. Đội meta: %@. Đồ thành phần cần theo thứ tự: %@. Tướng chủ lực: %@. Ván hiện tại: %@\nNên chọn đồ nào trên băng chuyền, ưu tiên tướng nào cầm đồ đó?",
+                                                     @"Carousel round %@. Meta comp: %@. Components needed in order: %@. Carries: %@. Current game: %@\nWhich item should I take on the carousel, and which champion holding it?"),
+                      _statePanel.round, _selectedComp.name, TFTCarouselItemsLine(_selectedComp, 4), TFTCarouselUnitsLine(_selectedComp), TFTGlobalStateText ?: @""];
+    }
+    NSString *prompt = [basePrompt stringByAppendingString:
                         TFTL(@"\nTrả lời tối đa 2 câu ngắn, đi thẳng vào việc cần làm ngay. /no_think",
                              @"\nAnswer in at most 2 short sentences, only what to do right now. /no_think")];
     _autoAIRunning = YES;
@@ -1717,6 +1816,10 @@ static bool OnPiece(const char *utf8, void *user) {
         self->_parsed = tft_parse_state_text(self->_input.text.UTF8String ?: "");
         tft_predictor_record_match(&self->_predictor, &self->_parsed, place, delta);
         [self savePredictorState];
+        NSMutableArray *h = [[NSUserDefaults.standardUserDefaults arrayForKey:@"placements"] mutableCopy] ?: [NSMutableArray array];
+        [h addObject:@(place)];
+        while (h.count > 100) [h removeObjectAtIndex:0];
+        [NSUserDefaults.standardUserDefaults setObject:h forKey:@"placements"];
         [self refreshHUDFromState];
         [self flashStatus:[NSString stringWithFormat:TFTL(@"Đã lưu #%d (%+d LP) · Model #%d.", @"Saved #%d (%+d LP) · Model #%d."), place, delta, self->_predictor.model_version]];
     }]];

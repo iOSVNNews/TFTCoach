@@ -39,6 +39,8 @@
 | 🤖 | **AI trong máy** | Tự động hỏi khi sang vòng mới, đổi cấp hoặc đổi đội (vòng, vàng, cấp lấy từ Live). Câu trả lời bám đội meta đang theo và hiện lên HUD. |
 | 🛒 | **Gợi ý mua bán** | Đọc shop, sàn, hàng chờ: mua gì, bán tướng ngoài đội nào, đưa ai lên sân, dồn đồ cho ai. |
 | 📡 | **Live đọc màn hình** | Bấm **Bắt đầu Live**, chọn *TFT Coach Live*. App đọc chữ trên màn hình game (vòng, vàng, cấp) bằng OCR của iOS và tự cập nhật HUD. Không sửa game, không đọc bộ nhớ game. |
+| 🏆 | **Thành tích thật** | Live tự ghi thắng/thua từng vòng và hạng cuối trận. HUD hiện tỉ lệ thắng ván này, hạng trung bình, % Top 4, số lần Top 1. |
+| 🎠 | **Vòng đi chợ** | Tới vòng 2-4, 3-4, 4-4… HUD chuyển sang chế độ đi chợ: đồ nên lấy theo thứ tự, tướng nên bắt; AI trả lời riêng cho lượt chọn. |
 | 🎮 | **Ván của bạn** | Nhập nhanh vòng, cấp, vàng, máu bằng nút ± và chạm ảnh tướng để đánh dấu Trên sàn / Hàng chờ / Shop (giữ lâu để đổi sao). Lời khuyên, HUD và AI cập nhật ngay. |
 | 💰 | **Kinh tế real-time** | Giữ vàng, lên cấp, slow roll hay roll xuống theo kiểu đội (Fast 8 / Reroll). Có rung và thông báo. |
 | 🪟 | **HUD nổi (PiP)** | Khung nổi trên game: đội, cấp, bàn cờ, lời khuyên, câu AI. Nút tua để đổi cấp. |
@@ -70,6 +72,7 @@ Danh sách đội meta mới nhất. Kéo xuống để cập nhật, gõ tên t
 - Bấm **Theo đội này** để HUD, cảnh báo và AI dùng đội đó.
 
 ### 3. Tab **HUD & AI**
+- **Trước khi vào trận** HUD ghi *Chưa có thông tin trận* và AI chưa hướng dẫn. Khi Live đọc được vòng đấu, HUD và AI tự bắt đầu.
 - **Live đọc màn hình:** ở mục *Ván của bạn*, bấm **Bắt đầu Live đọc màn hình** → chọn **TFT Coach Live** → **Bắt đầu phát**, rồi mở game và bật **HUD nổi**. Cứ khoảng 1 giây app đọc vòng, vàng, cấp một lần và tự điền vào bảng. Muốn dừng thì bấm chấm đỏ trên thanh trạng thái. Dòng *OCR* nhỏ hiện chữ app đọc được để dễ kiểm tra. Khi đang Live, **AI tự động vẫn chạy lúc bạn ở trong game** (chuyển sang CPU vì iOS không cho dùng GPU khi app ở nền), hỏi lại mỗi khi sang vòng mới hoặc đổi cấp, và đưa câu trả lời lên HUD nổi.
 - **Ván của bạn:** chỉnh **Vòng / Cấp / Vàng / Máu** bằng nút ±, chọn **Trên sàn · Hàng chờ · Shop** rồi chạm ảnh tướng để đánh dấu, giữ lâu để đổi số sao. Vòng, vàng, cấp có thể tự điền bằng Live. Tướng trên sàn, hàng chờ và máu thì bạn chạm để nhập.
 - **Thẻ HUD:** đội, cấp + vòng lên cấp, lời khuyên kinh tế, bàn cờ, mốc kế tiếp, câu AI, rank/vàng/máu. Chạm để mở trang theo cấp.

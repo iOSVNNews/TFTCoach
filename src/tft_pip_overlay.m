@@ -58,7 +58,7 @@ static void *kPossibleCtx = &kPossibleCtx;
                                                                                     playbackDelegate:self];
             _pip = [[AVPictureInPictureController alloc] initWithContentSource:src];
             _pip.delegate = self;
-            _pip.requiresLinearPlayback = NO;   // hiện nút tua ◀ ▶ để đổi cấp
+            _pip.requiresLinearPlayback = YES;  // ẩn nút tua: HUD luôn theo ván thật, không tua cấp
             _pip.canStartPictureInPictureAutomaticallyFromInline = YES;
             [_pip addObserver:self forKeyPath:@"pictureInPicturePossible" options:NSKeyValueObservingOptionNew context:kPossibleCtx];
             _observing = YES;

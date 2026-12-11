@@ -179,9 +179,10 @@ NSAttributedString *TFTRichText(NSString *text, UIFont *font, UIColor *color) {
             NSRange full = r;
             if (NSMaxRange(full) < out.length && [out.string characterAtIndex:NSMaxRange(full)] == 0xFE0F) full.length += 1;
             NSTextAttachment *att = [NSTextAttachment new];
-            UIImage *g = TFTGlyph(e[1], e[2], font.pointSize * 0.9);
+            // Icon dạng huy hiệu: ô bo góc gradient + biểu tượng trắng (đẹp hơn icon phẳng mặc định).
+            UIImage *g = TFTBadgeIcon(e[1], e[2], ceil(font.pointSize * 1.15) * 2) ?: TFTGlyph(e[1], e[2], font.pointSize * 0.9);
             att.image = g;
-            CGFloat h = font.pointSize * 1.0;
+            CGFloat h = font.pointSize * 1.12;
             CGFloat w = g.size.height > 0 ? g.size.width * h / g.size.height : h;
             att.bounds = CGRectMake(0, (font.capHeight - h) / 2.0, w, h);
             [out replaceCharactersInRange:full withAttributedString:[NSAttributedString attributedStringWithAttachment:att]];

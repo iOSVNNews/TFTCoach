@@ -176,6 +176,28 @@ static NSString *CarouselText(TFTMetaComp *comp, NSUInteger maxN) {
     return [n componentsJoinedByString:@", "];
 }
 
+BOOL TFTIsCarouselRound(NSString *round) {
+    NSArray *p = [round componentsSeparatedByString:@"-"];
+    return p.count == 2 && [p[0] integerValue] >= 2 && [p[1] integerValue] == 4;
+}
+
+NSString *TFTCarouselItemsLine(TFTMetaComp *comp, NSUInteger maxN) {
+    NSArray *picks = TFTCarouselPriority(comp);
+    NSMutableArray *n = [NSMutableArray array];
+    for (NSUInteger i = 0; i < MIN(maxN, picks.count); i++) {
+        TFTCarouselPick *p = picks[i];
+        NSString *who = [[p.forUnits componentsSeparatedByString:@", "] firstObject];
+        [n addObject:(i == 0 && who.length) ? [NSString stringWithFormat:@"%@ (%@ %@)", p.component.name, TFTL(@"cho", @"for"), who] : p.component.name];
+    }
+    return [n componentsJoinedByString:@" › "];
+}
+
+NSString *TFTCarouselUnitsLine(TFTMetaComp *comp) {
+    NSMutableArray *n = [NSMutableArray array];
+    for (TFTMetaUnit *u in Carries(comp)) { if (n.count < 3) [n addObject:u.name]; }
+    return [n componentsJoinedByString:@", "];
+}
+
 static NSInteger RoundNum(NSString *r) {
     NSArray *p = [r componentsSeparatedByString:@"-"];
     return p.count == 2 ? [p[0] integerValue] * 10 + [p[1] integerValue] : 0;
@@ -490,16 +512,20 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
         [[UIBezierPath bezierPathWithOvalInRect:CGRectMake(x, y + (chipH - d) / 2, d, d)] fill];
         x += d + gap;
     }
-    NSString *roundT = [NSString stringWithFormat:@"%@ %@", TFTL(@"Vòng", @"Stage"), m.round.length ? m.round : @"?"];
-    x += DrawChip(roundT, x, y, chipH, chipF, UIColor.whiteColor, chipBg) + gap;
-    NSString *goldT = m.gold >= 0 ? [NSString stringWithFormat:TFTL(@"%ld vàng", @"%ld gold"), (long)m.gold] : TFTL(@"? vàng", @"? gold");
-    x += DrawChip(goldT, x, y, chipH, chipF, goldC, [goldC colorWithAlphaComponent:0.16]) + gap;
-    NSString *lvT = m.level > 0 ? [NSString stringWithFormat:@"Lv%ld", (long)m.level] : @"Lv?";
-    x += DrawChip(lvT, x, y, chipH, chipF, cyan, [cyan colorWithAlphaComponent:0.16]) + gap;
-    if (m.previewLevel > 0 || pip) {
-        NSInteger pv = m.previewLevel > 0 ? m.previewLevel : m.level;
-        NSString *pvT = pip ? [NSString stringWithFormat:@"◀ %@ Lv%ld ▶", TFTL(@"Xem", @"View"), (long)pv]
-                            : [NSString stringWithFormat:@"%@ Lv%ld", TFTL(@"Xem", @"View"), (long)pv];
+    (void)pip;
+    if (!m.round.length) {
+        x += DrawChip(TFTL(@"Chưa vào trận", @"Not in a game"), x, y, chipH, chipF, [UIColor colorWithWhite:0.8 alpha:1], chipBg) + gap;
+    } else {
+        NSString *roundT = [NSString stringWithFormat:@"%@ %@", TFTL(@"Vòng", @"Stage"), m.round];
+        x += DrawChip(roundT, x, y, chipH, chipF, UIColor.whiteColor, chipBg) + gap;
+        NSString *goldT = m.gold >= 0 ? [NSString stringWithFormat:TFTL(@"%ld vàng", @"%ld gold"), (long)m.gold] : TFTL(@"? vàng", @"? gold");
+        x += DrawChip(goldT, x, y, chipH, chipF, goldC, [goldC colorWithAlphaComponent:0.16]) + gap;
+        NSString *lvT = m.level > 0 ? [NSString stringWithFormat:@"Lv%ld", (long)m.level] : @"Lv?";
+        x += DrawChip(lvT, x, y, chipH, chipF, cyan, [cyan colorWithAlphaComponent:0.16]) + gap;
+    }
+    if (m.previewLevel > 0) {
+        NSInteger pv = m.previewLevel;
+        NSString *pvT = [NSString stringWithFormat:@"%@ Lv%ld", TFTL(@"Xem", @"View"), (long)pv];
         UIFont *pf = TFTRoundedFont(fs * 0.85, UIFontWeightSemibold);
         CGFloat pw = ceil([pvT sizeWithAttributes:@{NSFontAttributeName: pf}].width) + chipH * 0.76;
         if (x + pw <= w - p) DrawChip(pvT, w - p - pw, y, chipH, pf, [UIColor colorWithWhite:0.75 alpha:1], [UIColor colorWithWhite:1 alpha:0.05]);
@@ -513,9 +539,11 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
         y += lineH + fs * 0.2;
     }
 
+    UIFont *small = TFTRoundedFont(fs * 0.74, UIFontWeightSemibold);
+    CGFloat footerH = m.footer.length ? ceil(fs * 1.05) : 0;
     CGFloat decisionH = m.decision.length ? lineH * 2 : 0;
     CGFloat metaH = m.metaLine.length ? lineH : 0;
-    CGFloat avail = h - y - decisionH - metaH - p * 0.7;
+    CGFloat avail = h - y - decisionH - metaH - footerH - p * 0.7;
     if (avail > 30) {
         TFTDrawHexBoard(m.units ?: @[], CGRectMake(p, y, w - 2 * p, avail));
         y += avail + 2;
@@ -525,6 +553,8 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
         y += lineH;
     }
     if (m.decision.length) DrawText(m.decision, CGRectMake(p, y, w - 2 * p, decisionH), med, cyan, NSTextAlignmentLeft, 2);
+    if (m.footer.length) DrawText(m.footer, CGRectMake(p, h - footerH - p * 0.45, w - 2 * p, footerH), small,
+                                  [UIColor colorWithRed:0.66 green:0.72 blue:0.82 alpha:1], NSTextAlignmentLeft, 1);
 }
 
 @interface TFTHUDCanvas : UIView

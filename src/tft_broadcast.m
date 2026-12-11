@@ -27,6 +27,9 @@ static const uint16_t kTFTLinkPort = 47823;
     NSString *_candRound, *_round;
     NSInteger _candGold, _gold, _candLevel, _level;
     int _goldHits, _levelHits, _roundHits;
+    NSUInteger _frame;
+    NSString *_resultRound, *_result;       // thắng/thua của vòng gần nhất
+    NSInteger _placement;                   // hạng cuối trận (0 = chưa có)
 }
 
 - (void)broadcastStartedWithSetupInfo:(NSDictionary<NSString *, NSObject *> *)setupInfo {
@@ -97,6 +100,16 @@ static CGImageRef CropScaled(CIImage *img, CIContext *ctx, CGRect norm, CGFloat 
     if (botImg) [[[VNImageRequestHandler alloc] initWithCGImage:botImg options:@{}] performRequests:@[bot] error:nil];
     if (topImg) CGImageRelease(topImg);
     if (botImg) CGImageRelease(botImg);
+    // Vùng giữa (cách 1 khung): chữ Thắng/Thua sau giao tranh và hạng cuối trận.
+    VNRecognizeTextRequest *mid = nil;
+    if ((++_frame % 2) == 0) {
+        CGImageRef midImg = CropScaled(img, ctx, CGRectMake(0.2, 0.25, 0.6, 0.5), 1000);
+        if (midImg) {
+            mid = MakeRequest();
+            [[[VNImageRequestHandler alloc] initWithCGImage:midImg options:@{}] performRequests:@[mid] error:nil];
+            CGImageRelease(midImg);
+        }
+    }
 
     NSRegularExpression *roundRe = [NSRegularExpression regularExpressionWithPattern:@"(?:^|[^0-9])([1-7])\\s*[-–—]\\s*([1-7])(?:[^0-9]|$)" options:0 error:nil];
     NSRegularExpression *levelRe = [NSRegularExpression regularExpressionWithPattern:@"(cap|lv\\.?|lvl|level)\\s*:?\\s*(\\d{1,2})" options:0 error:nil];
@@ -153,10 +166,33 @@ static CGImageRef CropScaled(CIImage *img, CIContext *ctx, CGRect norm, CGFloat 
         if (level == _candLevel) { if (++_levelHits >= 2 && level != _level) { _level = level; changed = YES; } }
         else { _candLevel = level; _levelHits = 1; }
     }
+    // Thắng / thua / hạng: chỉ nhận khi cả dòng chữ đúng là từ đó (tránh nhầm với chữ khác).
+    NSRegularExpression *winRe = [NSRegularExpression regularExpressionWithPattern:@"^(chien thang|thang|victory|win)!?$" options:0 error:nil];
+    NSRegularExpression *loseRe = [NSRegularExpression regularExpressionWithPattern:@"^(that bai|thua|defeat|lose)!?$" options:0 error:nil];
+    NSRegularExpression *placeRe = [NSRegularExpression regularExpressionWithPattern:@"^(hang|top|#|thu hang)\\s*#?\\s*([1-8])$" options:0 error:nil];
+    for (VNRecognizedTextObservation *ob in mid.results) {
+        VNRecognizedText *t = [ob topCandidates:1].firstObject;
+        if (!t || t.confidence < 0.4) continue;
+        NSString *f = [Fold(t.string) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];
+        [seen addObject:t.string];
+        NSRange all = NSMakeRange(0, f.length);
+        if (_round && ![_round isEqualToString:_resultRound]) {
+            if ([winRe firstMatchInString:f options:0 range:all]) { _result = @"win"; _resultRound = _round; changed = YES; }
+            else if ([loseRe firstMatchInString:f options:0 range:all]) { _result = @"lose"; _resultRound = _round; changed = YES; }
+        }
+        NSTextCheckingResult *pm = [placeRe firstMatchInString:f options:0 range:all];
+        if (pm && _placement == 0 && _round && ![_round hasPrefix:@"1-"]) {
+            _placement = [[f substringWithRange:[pm rangeAtIndex:2]] integerValue];
+            changed = YES;
+        }
+    }
+    if (_round && [_round hasPrefix:@"1-"]) _placement = 0;   // trận mới
     NSMutableDictionary *msg = [NSMutableDictionary dictionaryWithDictionary:@{@"live": @YES, @"seen": [seen subarrayWithRange:NSMakeRange(0, MIN(seen.count, 14))]}];
     if (_round) msg[@"round"] = _round;
     if (_gold >= 0) msg[@"gold"] = @(_gold);
     if (_level > 0) msg[@"level"] = @(_level);
+    if (_result && _resultRound) { msg[@"result"] = _result; msg[@"resultRound"] = _resultRound; }
+    if (_placement > 0) msg[@"placement"] = @(_placement);
     msg[@"changed"] = @(changed);
     [self send:msg];
 }
