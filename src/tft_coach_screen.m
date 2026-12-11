@@ -128,8 +128,8 @@ NSString *TFTLevelPrompt(TFTMetaComp *comp, TFTCompGuide *guide, NSInteger L) {
     NSString *round = nil;
     NSRange rr = [TFTGlobalStateText ?: @"" rangeOfString:@"\\d-\\d" options:NSRegularExpressionSearch];
     if (rr.location != NSNotFound) round = [TFTGlobalStateText substringWithRange:rr];
-    NSString *tip = round ? [comp tipForRound:round] : comp.tips.firstObject;
-    if (tip.length) [p appendFormat:@"Mẹo TFT Academy (tiếng Anh, hãy dịch ý): %@\n", tip];
+    NSString *tip = TFTLocalizedTip(round ? [comp tipForRound:round] : comp.tips.firstObject);
+    if (tip.length) [p appendFormat:@"Mẹo TFT Academy: %@\n", tip];
     if (comp.carousel.count) {
         NSMutableArray *cz2 = [NSMutableArray array];
         for (TFTMetaItem *it in comp.carousel) [cz2 addObject:it.name];
@@ -807,7 +807,8 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     // Mẹo theo giai đoạn (TFT Academy)
     if (_comp.tips.count) {
         [_stack addArrangedSubview:[self section:TFTL(@"Mẹo từng giai đoạn", @"Stage tips") icon:@"sparkles" color:[UIColor colorWithRed:0.55 green:0.75 blue:1 alpha:1]]];
-        for (NSString *t in _comp.tips) {
+        for (NSString *t0 in _comp.tips) {
+            NSString *t = TFTLocalizedTip(t0);
             NSRange c = [t rangeOfString:@": "];
             UIView *box = [UIView new];
             box.backgroundColor = [UIColor colorWithRed:0.12 green:0.13 blue:0.18 alpha:1];
@@ -815,7 +816,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
             box.layer.cornerCurve = kCACornerCurveContinuous;
             UILabel *head = [self label:MAX(15, _fs - 2) weight:UIFontWeightHeavy color:[UIColor colorWithRed:0.55 green:0.75 blue:1 alpha:1]];
             NSString *stage = c.location != NSNotFound ? [t substringToIndex:c.location] : @"";
-            head.text = [[stage stringByReplacingOccurrencesOfString:@"Stage" withString:TFTL(@"Giai đoạn", @"Stage")] stringByReplacingOccurrencesOfString:@"Augments" withString:TFTL(@"Lõi", @"Augments")];
+            head.text = stage;
             UILabel *body = [self label:MAX(15, _fs - 3) weight:UIFontWeightRegular color:UIColor.labelColor];
             body.text = c.location != NSNotFound ? [t substringFromIndex:NSMaxRange(c)] : t;
             UIStackView *v = [[UIStackView alloc] initWithArrangedSubviews:@[head, body]];
@@ -832,7 +833,9 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
             [_stack addArrangedSubview:box];
         }
         UILabel *src = [self label:12 weight:UIFontWeightRegular color:UIColor.tertiaryLabelColor];
-        src.text = TFTL(@"Nguồn: tftacademy.com (tiếng Anh). AI trong trận sẽ hướng dẫn bằng tiếng Việt theo các mẹo này.", @"Source: tftacademy.com.");
+        BOOL translated = ![TFTLocalizedTip(_comp.tips.firstObject) isEqualToString:_comp.tips.firstObject] || TFTIsEnglish();
+        src.text = translated ? TFTL(@"Nguồn: tftacademy.com (đã dịch sang tiếng Việt).", @"Source: tftacademy.com.")
+                              : TFTL(@"Nguồn: tftacademy.com. Mẹo sẽ tự dịch sang tiếng Việt khi bạn dùng AI trên mạng (Gemini, ChatGPT…).", @"Source: tftacademy.com.");
         [_stack addArrangedSubview:src];
     }
 

@@ -5,6 +5,10 @@
 NS_ASSUME_NONNULL_BEGIN
 
 extern NSString *const TFTMetaStoreDidUpdateNotification;
+// Câu tiếng Anh (mẹo TFT Academy) → tiếng Việt nếu đã dịch và đang chọn tiếng Việt.
+NSString *TFTTranslateText(NSString *en);
+// Mẹo dạng "Stage 3: …" → "Giai đoạn 3: …" theo ngôn ngữ đang chọn.
+NSString *TFTLocalizedTip(NSString *tip);
 
 @class TFTMetaItem;
 @interface TFTMetaItem : NSObject   // dùng cho cả trang bị và lõi (augment)
@@ -114,12 +118,16 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 - (void)ensureLookup:(void (^)(void))done;
 // Đồ gợi ý cho tướng (từ lolchess.gg), dạng mã trang bị.
 - (NSArray<NSString *> *)recommendedItemKeysForChampionName:(NSString *)name;
+// Bậc lõi theo mã ảnh (vd "da_gildedsteel"): Silver / Gold / Prismatic, nil nếu chưa biết. Gọi được từ luồng nền.
+- (nullable NSString *)augmentRarityForAPI:(NSString *)api;
 // Mốc kích hoạt tộc/hệ: tên → @[@2, @4, @6…]
 - (NSDictionary<NSString *, NSArray<NSNumber *> *> *)traitBreakpoints;
 // Đội tự build (lưu trong máy).
 - (NSArray<TFTMetaComp *> *)customComps;
 - (void)saveCustomComp:(TFTMetaComp *)comp;
 - (void)deleteCustomComp:(NSString *)compId;
+// Dịch mẹo Academy sang tiếng Việt bằng AI trên mạng (nếu đang dùng).
+- (void)translateTipsIfNeeded;
 @end
 
 NS_ASSUME_NONNULL_END

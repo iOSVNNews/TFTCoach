@@ -416,6 +416,7 @@ static BOOL ModelError(NSInteger status, NSString *err) {
     return Has(e, @"model") || Has(e, @"not supported") || Has(e, @"does not exist") || Has(e, @"not found") || Has(e, @"access");
 }
 
+static NSInteger gBigOut = 0;   // >0: lời đáp dài (dịch hàng loạt), dùng thay giới hạn ngắn của HUD
 static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger idx, BOOL extras,
                     NSString *system, NSString *prompt, void (^done)(NSString *, NSString *)) {
     NSString *model = models[idx];
@@ -423,7 +424,7 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
     if (p == TFTAIProviderGemini) {
         url = [NSString stringWithFormat:@"https://generativelanguage.googleapis.com/v1beta/models/%@:generateContent?key=%@", model, Enc(key)];
         h = @{};
-        NSMutableDictionary *gc = [@{@"maxOutputTokens": @2048, @"temperature": @0.3} mutableCopy];
+        NSMutableDictionary *gc = [@{@"maxOutputTokens": @(gBigOut > 0 ? gBigOut + 1024 : 2048), @"temperature": @0.3} mutableCopy];
         NSString *lm = model.lowercaseString;
         if (extras) {   // nghĩ ít để trả lời nhanh trên HUD
             if (Has(lm, @"gemini-3")) gc[@"thinkingConfig"] = @{@"thinkingLevel": @"low"};
@@ -436,7 +437,7 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
     } else if (p == TFTAIProviderClaude) {
         url = @"https://api.anthropic.com/v1/messages";
         h = @{@"x-api-key": key, @"anthropic-version": @"2023-06-01"};
-        body = [@{@"model": model, @"max_tokens": @500, @"system": system,
+        body = [@{@"model": model, @"max_tokens": @(gBigOut > 0 ? gBigOut : 500), @"system": system,
                   @"messages": @[@{@"role": @"user", @"content": prompt}]} mutableCopy];
     } else {
         url = [OpenAIBase(p) stringByAppendingString:@"/chat/completions"];
@@ -444,7 +445,7 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
         body = [@{@"model": model,
                   @"messages": @[@{@"role": @"system", @"content": system}, @{@"role": @"user", @"content": prompt}]} mutableCopy];
         if (p == TFTAIProviderOpenAI) {
-            body[@"max_completion_tokens"] = @1500;
+            body[@"max_completion_tokens"] = @(gBigOut > 0 ? gBigOut + 1500 : 1500);
             NSString *m = model.lowercaseString;
             // Model suy luận: nghĩ ít nhất có thể để trả lời nhanh trên HUD.
             if (extras) {
@@ -453,7 +454,7 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
                 else if ([m hasPrefix:@"o1"] || [m hasPrefix:@"o3"] || [m hasPrefix:@"o4"]) body[@"reasoning_effort"] = @"low";
             }
         } else {
-            body[@"max_tokens"] = @700;
+            body[@"max_tokens"] = @(gBigOut > 0 ? gBigOut : 700);
             if (extras && p == TFTAIProviderGrok && Has(model.lowercaseString, @"mini")) body[@"reasoning_effort"] = @"low";
         }
     }
@@ -473,6 +474,22 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
         if (idx > 0 && !ModelError(status, err)) [TFTCloudAI setModel:model for:p];
         done(nil, err);
     });
+}
+
++ (void)generateLongSystem:(NSString *)system prompt:(NSString *)prompt maxTokens:(NSInteger)maxTokens completion:(void (^)(NSString *, NSString *))done {
+    TFTAIProvider p = [self provider];
+    NSString *key = [self keyFor:p] ?: @"";
+    if (![self active]) { done(nil, @"no AI"); return; }
+    // Dịch hàng loạt: dùng model nhanh, lời đáp dài.
+    NSMutableArray *models = [NSMutableArray array];
+    NSString *fast = [self fastestModelFor:p] ?: [self modelFor:p];
+    if (fast.length) [models addObject:fast];
+    NSString *cur = [self modelFor:p];
+    if (cur.length && ![models containsObject:cur]) [models addObject:cur];
+    if (!models.count) { done(nil, @"no model"); return; }
+    gBigOut = maxTokens;
+    Attempt(p, key, models, 0, YES, system, prompt, ^(NSString *text, NSString *err) { gBigOut = 0; done(text, err); });
+    gBigOut = 0;   // Attempt đã dựng xong yêu cầu đầu; lần thử lại dùng mặc định
 }
 
 + (void)generateSystem:(NSString *)system prompt:(NSString *)prompt completion:(void (^)(NSString *, NSString *))done {

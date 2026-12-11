@@ -1,4 +1,5 @@
 #import "tft_meta_store.h"
+#import "tft_cloud_ai.h"
 #import "tft_lang.h"
 
 NSString *const TFTMetaStoreDidUpdateNotification = @"TFTMetaStoreDidUpdateNotification";
@@ -149,6 +150,31 @@ static NSString *UnlockText(NSDictionary *d) {
         if (t.length > 3 && ![t.lowercaseString isEqualToString:@"true"] && ![t.lowercaseString isEqualToString:@"false"]) return t;
     }
     return @"";
+}
+
+// Bản dịch tiếng Việt của mẹo TFT Academy (tiếng Anh): lưu trong máy, dịch một lần bằng AI đang chọn.
+static NSMutableDictionary<NSString *, NSString *> *TransMap(void) {
+    static NSMutableDictionary *m;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ m = [[NSUserDefaults.standardUserDefaults dictionaryForKey:@"acTransVi"] mutableCopy] ?: [NSMutableDictionary dictionary]; });
+    return m;
+}
+
+NSString *TFTTranslateText(NSString *en) {
+    if (!en.length || TFTIsEnglish()) return en;
+    NSString *v = nil;
+    @synchronized (TransMap()) { v = TransMap()[en]; }
+    return v.length ? v : en;
+}
+
+// "Stage 3: Hold …" → "Giai đoạn 3: …" (giữ cấu trúc để đọc số giai đoạn).
+NSString *TFTLocalizedTip(NSString *tip) {
+    if (!tip.length || TFTIsEnglish()) return tip;
+    NSRange c = [tip rangeOfString:@": "];
+    if (c.location == NSNotFound) return TFTTranslateText(tip);
+    NSString *head = [tip substringToIndex:c.location], *body = [tip substringFromIndex:NSMaxRange(c)];
+    head = [[head stringByReplacingOccurrencesOfString:@"Stage" withString:@"Giai đoạn"] stringByReplacingOccurrencesOfString:@"Augments" withString:@"Lõi"];
+    return [NSString stringWithFormat:@"%@: %@", head, TFTTranslateText(body)];
 }
 
 @interface TFTMetaComp ()
@@ -464,6 +490,8 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
     NSArray<TFTMetaComp *> *_academy;
     NSString *_academyPatch;
     NSDictionary<NSString *, NSString *> *_acAugTier, *_acItemTier;   // TFT Academy: apiName → bậc
+    NSDictionary<NSString *, NSString *> *_rarityByAPI;
+    BOOL _translating;   // da_xxx (chữ thường) → Silver/Gold/Prismatic
     NSString *_lolchessPatch;
     NSString *_metatftPatch;
     NSURLSession *_session;
@@ -500,6 +528,7 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
 
 - (void)languageChanged {
     _lolchess = @[]; _metatft = @[]; _academy = @[]; _lookup = nil; _lastUpdated = nil;
+    @synchronized (self) { _rarityByAPI = nil; }
     [_guides removeAllObjects];
     [self loadCache];
     [NSNotificationCenter.defaultCenter postNotificationName:TFTMetaStoreDidUpdateNotification object:self];
@@ -637,7 +666,7 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
     }
     _lolchess = [self compsFromArray:root[@"lolchess"]];
     _metatft = [self compsFromArray:root[@"metatft"]];
-    _academy = [self compsFromArray:root[@"academy"]];
+    _academy = [root[@"acv"] integerValue] == 2 && [Str(root[@"acl"]) isEqualToString:TFTLangCode()] ? [self compsFromArray:root[@"academy"]] : @[];
     _academyPatch = Str(root[@"ap"]);
     _acAugTier = Dict(root[@"aat"]);
     _acItemTier = Dict(root[@"ait"]);
@@ -663,7 +692,7 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
     for (TFTCompGuide *g in _guides.allValues) [guides addObject:[g dictionary]];
     NSDictionary *root = @{@"updated": @(_lastUpdated.timeIntervalSince1970), @"lp": _lolchessPatch ?: @"",
                            @"mp": _metatftPatch ?: @"", @"ms": _metatftSet ?: @"", @"lolchess": l, @"metatft": m,
-                           @"academy": ac, @"ap": _academyPatch ?: @"", @"aat": _acAugTier ?: @{}, @"ait": _acItemTier ?: @{},
+                           @"academy": ac, @"acv": @2, @"acl": TFTLangCode(), @"ap": _academyPatch ?: @"", @"aat": _acAugTier ?: @{}, @"ait": _acItemTier ?: @{},
                            @"guides3": guides};
     NSData *data = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
     [data writeToURL:[self cacheURL] atomically:YES];
@@ -759,6 +788,7 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
                    (unsigned long)self->_academy.count, (unsigned long)self->_lolchess.count, (unsigned long)self->_metatft.count,
                    errs.count ? [NSString stringWithFormat:@" (%@)", self->_lastError] : @""]
                 : [NSString stringWithFormat:TFTL(@"Không cập nhật được meta (%@). Đang dùng dữ liệu cũ.", @"Could not update meta (%@). Using saved data."), self->_lastError];
+            [self translateTipsIfNeeded];
             NSArray *waiters = [self->_waiters copy];
             [self->_waiters removeAllObjects];
             for (void (^w)(BOOL, NSString *) in waiters) w(any, msg);
@@ -768,6 +798,46 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
 }
 
 #pragma mark tftacademy.com
+
+// Dịch mẹo Academy sang tiếng Việt bằng AI đang chọn (chỉ khi dùng AI trên mạng). Mỗi câu dịch một lần rồi lưu.
+- (void)translateTipsIfNeeded {
+    if (TFTIsEnglish() || ![TFTCloudAI active] || _translating) return;
+    NSMutableOrderedSet *todo = [NSMutableOrderedSet orderedSet];
+    for (TFTMetaComp *c in _academy) for (NSString *t in c.tips) {
+        NSRange r = [t rangeOfString:@": "];
+        NSString *body = r.location != NSNotFound ? [t substringFromIndex:NSMaxRange(r)] : t;
+        BOOL have; @synchronized (TransMap()) { have = TransMap()[body] != nil; }
+        if (!have && body.length) [todo addObject:body];
+    }
+    if (!todo.count) return;
+    _translating = YES;
+    [self translateBatch:todo.array from:0];
+}
+
+- (void)translateBatch:(NSArray<NSString *> *)all from:(NSUInteger)start {
+    if (start >= all.count) { _translating = NO; [NSNotificationCenter.defaultCenter postNotificationName:TFTMetaStoreDidUpdateNotification object:self]; return; }
+    NSArray *chunk = [all subarrayWithRange:NSMakeRange(start, MIN(12, all.count - start))];
+    NSData *js = [NSJSONSerialization dataWithJSONObject:chunk options:0 error:nil];
+    NSString *sys = @"Bạn là người dịch cho game Đấu Trường Chân Lý (TFT) bản tiếng Việt. Dịch tự nhiên, ngắn gọn như người chơi Việt nói. Giữ nguyên tên tướng. Tên tộc/hệ, trang bị, lõi dùng đúng tên tiếng Việt trong game nếu biết. Các từ reroll, roll, level, slam, AD, AP có thể giữ nguyên. Chỉ trả về một mảng JSON các chuỗi đã dịch, đúng thứ tự và đúng số lượng, không thêm chữ nào khác.";
+    NSString *prompt = [@"Dịch mảng sau:\n" stringByAppendingString:[[NSString alloc] initWithData:js encoding:NSUTF8StringEncoding]];
+    [TFTCloudAI generateLongSystem:sys prompt:prompt maxTokens:3000 completion:^(NSString *text, NSString *err) {
+        NSRange a = [text rangeOfString:@"["], b = [text rangeOfString:@"]" options:NSBackwardsSearch];
+        NSArray *out = nil;
+        if (a.location != NSNotFound && b.location != NSNotFound && b.location > a.location)
+            out = [NSJSONSerialization JSONObjectWithData:[[text substringWithRange:NSMakeRange(a.location, b.location - a.location + 1)] dataUsingEncoding:NSUTF8StringEncoding] options:0 error:nil];
+        if ([out isKindOfClass:NSArray.class] && out.count == chunk.count) {
+            @synchronized (TransMap()) {
+                for (NSUInteger i = 0; i < chunk.count; i++) if ([out[i] isKindOfClass:NSString.class] && [out[i] length]) TransMap()[chunk[i]] = out[i];
+                [NSUserDefaults.standardUserDefaults setObject:[TransMap() copy] forKey:@"acTransVi"];
+            }
+            [self translateBatch:all from:start + chunk.count];
+        } else {
+            self->_translating = NO;   // lỗi: thử lại lần cập nhật sau
+            [NSNotificationCenter.defaultCenter postNotificationName:TFTMetaStoreDidUpdateNotification object:self];
+        }
+    }];
+}
+
 
 - (NSString *)setNumber {
     NSString *digits = [[_metatftSet ?: @"TFTSet19" componentsSeparatedByCharactersInSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet] componentsJoinedByString:@""];
@@ -858,6 +928,24 @@ static NSDictionary *TierMap(id tierDict) {
     };
     NSArray *styleNames = @[@"", @"bronze", @"silver", @"gold", @"chromatic", @"chromatic", @"unique"];
     NSArray *tierOrder = @[@"S", @"A", @"B", @"C", @"X"];
+    // Việt hoá tên đội (TFT Academy viết tiếng Anh): đổi tên tộc/hệ, tướng sang tên trong game theo ngôn ngữ đang chọn.
+    NSMutableDictionary<NSString *, NSString *> *glossary = [NSMutableDictionary dictionary];
+    if (!TFTIsEnglish()) {
+        for (id t in Arr(lookup[@"traits"])) { NSString *en = Str(Dict(t)[@"en_name"]), *vi = Str(Dict(t)[@"name"]); if (en.length > 2 && vi.length && ![en isEqualToString:vi]) glossary[en] = vi; }
+        for (id u in Arr(lookup[@"units"])) { NSString *en = Str(Dict(u)[@"en_name"]), *vi = Str(Dict(u)[@"name"]); if (en.length > 2 && vi.length && ![en isEqualToString:vi]) glossary[en] = vi; }
+        for (id it in Arr(lookup[@"items"])) { NSString *en = Str(Dict(it)[@"en_name"]), *vi = Str(Dict(it)[@"name"]); if (en.length > 4 && vi.length && ![en isEqualToString:vi] && !glossary[en]) glossary[en] = vi; }
+        [glossary addEntriesFromDictionary:@{@"Flex": @"Linh Hoạt", @"Hero Augment": @"Lõi Anh Hùng", @"Max Cap": @"Đội Tối Đa", @"Carry": @"Chủ Lực"}];
+    }
+    NSArray *gKeys = [glossary.allKeys sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) { return a.length > b.length ? NSOrderedAscending : (a.length < b.length ? NSOrderedDescending : NSOrderedSame); }];
+    NSString *(^localName)(NSString *) = ^NSString *(NSString *n) {
+        NSMutableString *m = [n mutableCopy];
+        for (NSString *k in gKeys) {
+            NSString *pat = [NSString stringWithFormat:@"(?<![\\p{L}])%@(?![\\p{L}])", [NSRegularExpression escapedPatternForString:k]];
+            NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:pat options:NSRegularExpressionCaseInsensitive error:nil];
+            [re replaceMatchesInString:m options:0 range:NSMakeRange(0, m.length) withTemplate:[NSRegularExpression escapedTemplateForString:glossary[k]]];
+        }
+        return m;
+    };
     NSMutableArray *out = [NSMutableArray array];
     for (id gObj in guides) {
         NSDictionary *g = Dict(gObj);
@@ -868,7 +956,7 @@ static NSDictionary *TierMap(id tierDict) {
         TFTMetaComp *c = [TFTMetaComp new];
         c.source = @"TFT Academy";
         c.compId = [@"academy:" stringByAppendingString:Str(g[@"compSlug"]).length ? Str(g[@"compSlug"]) : Str(g[@"id"])];
-        c.name = Str(g[@"metaTitle"]).length ? Str(g[@"metaTitle"]) : Str(g[@"title"]);
+        c.name = localName(Str(g[@"metaTitle"]).length ? Str(g[@"metaTitle"]) : Str(g[@"title"]));
         NSString *tier = Str(g[@"tier"]);
         c.tier = [tier isEqualToString:@"X"] ? @"C" : tier;   // X = tình huống: xếp cuối
         c.tag = [tier isEqualToString:@"X"] ? TFTL(@"Tình huống", @"Situational") : @"";
@@ -1365,6 +1453,25 @@ static NSString *LcRole(NSString *r) {
             done();
         });
     }];
+}
+
+- (NSString *)augmentRarityForAPI:(NSString *)api {
+    @synchronized (self) {
+        if (!_rarityByAPI.count && _lookup.count) {
+            NSMutableDictionary *m = [NSMutableDictionary dictionary];
+            for (id x in Arr(_lookup[@"augments"])) {
+                NSDictionary *a = Dict(x);
+                NSString *r = Str(a[@"rarity"]);
+                if (!r.length) continue;
+                if (Str(a[@"apiName"]).length) m[Str(a[@"apiName"]).lowercaseString] = r;
+                NSString *ic = Str(a[@"icon"]).lastPathComponent.stringByDeletingPathExtension.lowercaseString;
+                if (ic.length && !m[ic]) m[ic] = r;
+            }
+            _rarityByAPI = m;
+        }
+        NSString *k = api.lowercaseString;
+        return _rarityByAPI[k] ?: ([k hasPrefix:@"da_"] ? nil : _rarityByAPI[[@"da_" stringByAppendingString:k]]);
+    }
 }
 
 - (NSArray<NSDictionary *> *)allAugments {

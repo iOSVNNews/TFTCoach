@@ -9,6 +9,53 @@
 static const void *kURLKey = &kURLKey;
 NSString *const TFTImageLoaderDidLoadNotification = @"TFTImageLoaderDidLoadNotification";
 
+// Icon lõi gốc là ảnh tách kênh (đỏ = hình, xanh = quầng sáng) nên hiện tím/xanh sai màu.
+// Tô lại theo bậc như trong game: Bạc xanh thép, Vàng vàng kim, Kim cương ánh cầu vồng.
+UIImage *TFTRecolorAugment(UIImage *raw, NSString *rarity) {
+    if (!raw.CGImage) return raw;
+    const int S = 96;
+    uint8_t *px = calloc(S * S * 4, 1);
+    CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+    CGContextRef ctx = CGBitmapContextCreate(px, S, S, 8, S * 4, cs, kCGImageAlphaPremultipliedLast);
+    CGContextDrawImage(ctx, CGRectMake(0, 0, S, S), raw.CGImage);
+    BOOL pri = [rarity isEqualToString:@"Prismatic"], gold = [rarity isEqualToString:@"Gold"];
+    float bg[3], gl[3], top[3], bot[3];
+    if (pri) { float a[] = {0.16f, 0.10f, 0.29f}, b[] = {0.69f, 0.49f, 1.0f}, c[] = {1, 1, 1}, d[] = {0.91f, 0.78f, 1.0f}; memcpy(bg, a, 12); memcpy(gl, b, 12); memcpy(top, c, 12); memcpy(bot, d, 12); }
+    else if (gold) { float a[] = {0.16f, 0.14f, 0.06f}, b[] = {0.82f, 0.54f, 0.16f}, c[] = {1, 0.965f, 0.85f}, d[] = {0.95f, 0.75f, 0.35f}; memcpy(bg, a, 12); memcpy(gl, b, 12); memcpy(top, c, 12); memcpy(bot, d, 12); }
+    else { float a[] = {0.09f, 0.14f, 0.23f}, b[] = {0.31f, 0.63f, 1.0f}, c[] = {0.95f, 0.97f, 1.0f}, d[] = {0.62f, 0.69f, 0.78f}; memcpy(bg, a, 12); memcpy(gl, b, 12); memcpy(top, c, 12); memcpy(bot, d, 12); }
+    for (int y = 0; y < S; y++) for (int x = 0; x < S; x++) {
+        uint8_t *p = px + (y * S + x) * 4;
+        float al = p[3] / 255.0f;
+        float r = al > 0 ? (p[0] / 255.0f) / al : 0, b = al > 0 ? (p[2] / 255.0f) / al : 0;
+        r *= al; b *= al;
+        float t = (float)y / S, o[3], fc[3];
+        float ga = fminf(1, b * 1.1f) * 0.85f;
+        for (int k = 0; k < 3; k++) { o[k] = bg[k] + (gl[k] - bg[k]) * ga; fc[k] = top[k] + (bot[k] - top[k]) * t; }
+        if (pri) {   // ánh cầu vồng chéo
+            float h = fmodf(0.78f + (x + y) / (2.0f * S) * 0.7f, 1.0f);
+            UIColor *ic = [UIColor colorWithHue:h saturation:0.38 brightness:1 alpha:1];
+            CGFloat ir, ig, ib, ia; [ic getRed:&ir green:&ig blue:&ib alpha:&ia];
+            fc[0] = fc[0] * 0.45f + ir * 0.55f; fc[1] = fc[1] * 0.45f + ig * 0.55f; fc[2] = fc[2] * 0.45f + ib * 0.55f;
+        }
+        for (int k = 0; k < 3; k++) o[k] = o[k] + (fc[k] - o[k]) * r;
+        p[0] = (uint8_t)(fminf(1, o[0]) * 255); p[1] = (uint8_t)(fminf(1, o[1]) * 255); p[2] = (uint8_t)(fminf(1, o[2]) * 255); p[3] = 255;
+    }
+    CGImageRef out = CGBitmapContextCreateImage(ctx);
+    UIImage *img = [UIImage imageWithCGImage:out scale:2 orientation:UIImageOrientationUp];
+    CGImageRelease(out); CGContextRelease(ctx); CGColorSpaceRelease(cs); free(px);
+    return img;
+}
+
+// Ảnh lõi trên CDN MetaTFT: tô lại theo bậc (nếu biết bậc).
+static UIImage *TFTProcessLoaded(NSString *url, UIImage *im, BOOL *cacheable) {
+    if (cacheable) *cacheable = YES;
+    if (![url containsString:@"/file/metatft/augments/"] || [url containsString:@"/tiers/"]) return im;
+    NSString *api = url.lastPathComponent.stringByDeletingPathExtension;
+    NSString *rar = [TFTMetaStore.shared augmentRarityForAPI:api];
+    if (!rar.length) { if (cacheable) *cacheable = NO; rar = @"Silver"; }
+    return TFTRecolorAugment(im, rar);
+}
+
 @implementation TFTImageLoader
 
 + (NSMutableSet *)inflight {
@@ -24,7 +71,7 @@ NSString *const TFTImageLoaderDidLoadNotification = @"TFTImageLoaderDidLoadNotif
     if (hit) return hit;
     NSData *data = [NSData dataWithContentsOfURL:[self diskURLFor:url]];
     UIImage *img = data ? [UIImage imageWithData:data] : nil;
-    if (img) { [[self memory] setObject:img forKey:url]; return img; }
+    if (img) { BOOL ok = YES; img = TFTProcessLoaded(url, img, &ok); if (ok) [[self memory] setObject:img forKey:url]; return img; }
     @synchronized ([self inflight]) {
         if ([[self inflight] containsObject:url]) return nil;
         [[self inflight] addObject:url];
@@ -35,7 +82,8 @@ NSString *const TFTImageLoaderDidLoadNotification = @"TFTImageLoaderDidLoadNotif
         UIImage *im = d ? [UIImage imageWithData:d] : nil;
         if (im) {
             [d writeToURL:[self diskURLFor:url] atomically:YES];
-            [[self memory] setObject:im forKey:url];
+            BOOL ok = YES; im = TFTProcessLoaded(url, im, &ok);
+            if (ok) [[self memory] setObject:im forKey:url];
             dispatch_async(dispatch_get_main_queue(), ^{
                 [NSNotificationCenter.defaultCenter postNotificationName:TFTImageLoaderDidLoadNotification object:url];
             });
@@ -75,9 +123,11 @@ NSString *const TFTImageLoaderDidLoadNotification = @"TFTImageLoaderDidLoadNotif
         NSURL *disk = [self diskURLFor:url];
         NSData *data = [NSData dataWithContentsOfURL:disk];
         UIImage *img = data ? [UIImage imageWithData:data] : nil;
-        void (^apply)(UIImage *) = ^(UIImage *im) {
-            if (!im) return;
-            [[self memory] setObject:im forKey:url];
+        void (^apply)(UIImage *) = ^(UIImage *im0) {
+            if (!im0) return;
+            BOOL ok = YES;
+            UIImage *im = TFTProcessLoaded(url, im0, &ok);
+            if (ok) [[self memory] setObject:im forKey:url];
             dispatch_async(dispatch_get_main_queue(), ^{
                 UIImageView *v = weakIV;
                 if (v && [objc_getAssociatedObject(v, kURLKey) isEqualToString:url]) v.image = im;

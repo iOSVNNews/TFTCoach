@@ -37,6 +37,8 @@ extern NSString *const TFTLocalModelChangedNotification;   // đổi model .gguf
 + (void)fetchModelsFor:(TFTAIProvider)p key:(NSString *)key completion:(void (^)(NSArray<NSString *> *ranked, NSString *error))done;
 // Gửi câu hỏi tới AI đám mây đang chọn. Nếu model không dùng được, tự thử model kế tiếp.
 + (void)generateSystem:(NSString *)system prompt:(NSString *)prompt completion:(void (^)(NSString *text, NSString *error))done;
+// Lời đáp dài (vd dịch hàng loạt), dùng model nhanh của nguồn đang chọn.
++ (void)generateLongSystem:(NSString *)system prompt:(NSString *)prompt maxTokens:(NSInteger)maxTokens completion:(void (^)(NSString *text, NSString *error))done;
 @end
 
 // Màn hình chọn nguồn AI.
