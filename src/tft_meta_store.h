@@ -97,6 +97,8 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 - (void)loadGuideForComp:(TFTMetaComp *)comp done:(void (^)(TFTCompGuide *guide))done;
 // Bản ước lượng tức thì (không cần mạng) từ đội cuối.
 - (TFTCompGuide *)fallbackGuideForComp:(TFTMetaComp *)comp;
+// Mọi tướng của mùa (từ bảng tra MetaTFT): @[@{name, key, cost, image}] — dùng để dò tên trong shop.
+- (NSArray<NSDictionary *> *)allChampions;
 @end
 
 NS_ASSUME_NONNULL_END

@@ -129,10 +129,16 @@ static CGImageRef CropScaled(CIImage *img, CIContext *ctx, CGRect norm, CGFloat 
     }
 
     NSInteger level = -1, gold = -1; CGFloat goldH = 0;
+    NSMutableArray *bottomTexts = [NSMutableArray array];   // [chữ, x, y] để app dò tên tướng trong shop
     for (VNRecognizedTextObservation *ob in bot.results) {
         VNRecognizedText *t = [ob topCandidates:1].firstObject;
         if (!t) continue;
         [seen addObject:t.string];
+        if (bottomTexts.count < 40 && t.string.length >= 2) {
+            CGRect b = ob.boundingBox;
+            [bottomTexts addObject:@[t.string, @(botROI.origin.x + (b.origin.x + b.size.width / 2) * botROI.size.width),
+                                     @(botROI.origin.y + (b.origin.y + b.size.height / 2) * botROI.size.height)]];
+        }
         NSString *f = Fold(t.string);
         NSTextCheckingResult *lm = [levelRe firstMatchInString:f options:0 range:NSMakeRange(0, f.length)];
         if (lm) {
@@ -193,6 +199,7 @@ static CGImageRef CropScaled(CIImage *img, CIContext *ctx, CGRect norm, CGFloat 
     if (_level > 0) msg[@"level"] = @(_level);
     if (_result && _resultRound) { msg[@"result"] = _result; msg[@"resultRound"] = _resultRound; }
     if (_placement > 0) msg[@"placement"] = @(_placement);
+    msg[@"bottom"] = bottomTexts;
     msg[@"changed"] = @(changed);
     [self send:msg];
 }

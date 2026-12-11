@@ -540,7 +540,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     }
 
     UIFont *small = TFTRoundedFont(fs * 0.74, UIFontWeightSemibold);
-    CGFloat footerH = m.footer.length ? ceil(fs * 1.05) : 0;
+    CGFloat footerH = m.footer.length ? ceil(fs * 1.9) : 0;   // tối đa 2 dòng: lãi vàng + thành tích
     CGFloat decisionH = m.decision.length ? lineH * 2 : 0;
     CGFloat metaH = m.metaLine.length ? lineH : 0;
     CGFloat avail = h - y - decisionH - metaH - footerH - p * 0.7;
@@ -554,7 +554,7 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     }
     if (m.decision.length) DrawText(m.decision, CGRectMake(p, y, w - 2 * p, decisionH), med, cyan, NSTextAlignmentLeft, 2);
     if (m.footer.length) DrawText(m.footer, CGRectMake(p, h - footerH - p * 0.45, w - 2 * p, footerH), small,
-                                  [UIColor colorWithRed:0.66 green:0.72 blue:0.82 alpha:1], NSTextAlignmentLeft, 1);
+                                  [UIColor colorWithRed:0.66 green:0.72 blue:0.82 alpha:1], NSTextAlignmentLeft, 2);
 }
 
 @interface TFTHUDCanvas : UIView
@@ -1313,6 +1313,17 @@ static NSArray<NSString *> *AllRounds(void) {
     if (level >= 1 && level <= 10 && level != _level) { _level = level; ch = YES; }
     if (ch) { [self refreshLabels]; [self save]; if (self.onChange) self.onChange(); }
     return ch;
+}
+
+- (BOOL)applyScreenShop:(NSArray<NSString *> *)names {
+    NSMutableDictionary *n = [NSMutableDictionary dictionary];
+    for (NSString *x in names) n[x] = @1;
+    if ([n isEqualToDictionary:_shop]) return NO;
+    _shop = n;
+    [self save];
+    if (_listSeg.selectedSegmentIndex == 2) [self setNeedsLayout];
+    if (self.onChange) self.onChange();
+    return YES;
 }
 
 - (void)save {

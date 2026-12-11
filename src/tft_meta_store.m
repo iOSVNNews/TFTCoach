@@ -964,6 +964,18 @@ static BOOL HasTankItem(TFTMetaUnit *u) {
     return NO;
 }
 
+- (NSArray<NSDictionary *> *)allChampions {
+    NSMutableArray *out = [NSMutableArray array];
+    for (id x in Arr(_lookup[@"units"])) {
+        NSDictionary *d = Dict(x);
+        NSInteger cost = [d[@"cost"] integerValue];
+        NSString *name = Str(d[@"name"]), *key = Str(d[@"apiName"]);
+        if (cost < 1 || cost > 5 || name.length < 2 || !Arr(d[@"traits"]).count) continue;
+        [out addObject:@{@"name": name, @"key": key, @"cost": @(cost)}];
+    }
+    return out;
+}
+
 // Vai trò từ bảng tra MetaTFT (Role.Tank / Fighter / Assassin / Caster / Marksman).
 - (NSString *)roleForUnit:(TFTMetaUnit *)u {
     if (u.role.length) return u.role;

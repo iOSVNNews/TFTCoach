@@ -302,6 +302,8 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     BOOL _placementSaved;
     NSString *_lastLiveRound;
     BOOL _wasInMatch;
+    NSInteger _streak;                    // >0 chuỗi thắng, <0 chuỗi thua (Live tự đếm)
+    NSArray<NSString *> *_liveShop;       // 5 tướng trong shop đọc từ màn hình
     BOOL _autoAI;
     BOOL _autoAIRunning;
     UIButton *_autoAIButton;
@@ -347,6 +349,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
         _gameLosses = [wl[@"l"] integerValue];
         _lastResultRound = wl[@"r"];
         _placementSaved = [wl[@"p"] boolValue];
+        _streak = [wl[@"s"] integerValue];
         atomic_store(&_stop, false);
 
         tft_predictor_init(&_predictor);
@@ -1286,6 +1289,11 @@ static bool OnPiece(const char *utf8, void *user) {
     TFTGlobalCurrentLevel = [self effectiveLevel];
     TFTGlobalStateText = _parsed.valid ? [NSString stringWithFormat:@"vòng %d-%d, cấp %d, %d vàng, %d máu",
                                           _parsed.stage_major, _parsed.stage_minor, _parsed.level, _parsed.gold, _parsed.hp] : nil;
+    if (TFTGlobalStateText && [self incomeEstimate] >= 0) {
+        TFTGlobalStateText = [TFTGlobalStateText stringByAppendingFormat:TFTL(@", vòng sau dự kiến +%ld vàng%@", @", next round about +%ld gold%@"), (long)[self incomeEstimate],
+                              _streak >= 2 ? [NSString stringWithFormat:TFTL(@", chuỗi thắng %ld", @", win streak %ld"), (long)_streak]
+                              : (_streak <= -2 ? [NSString stringWithFormat:TFTL(@", chuỗi thua %ld", @", loss streak %ld"), (long)-_streak] : @"")];
+    }
     TFTGlobalInputText = _input.text ?: @"";
     _hudPreview.model = [self buildHUDModel];
     [_pip refreshFrame];
@@ -1332,6 +1340,8 @@ static bool OnPiece(const char *utf8, void *user) {
     // Trận mới: vòng quay về 1-x sau khi đã chơi tới vòng 2 trở lên.
     if (r && [r hasPrefix:@"1-"] && _lastLiveRound && ![_lastLiveRound hasPrefix:@"1-"]) {
         _gameWins = _gameLosses = 0;
+        _streak = 0;
+        _liveShop = nil;
         _lastResultRound = nil;
         _placementSaved = NO;
         _hudAIText = nil;
@@ -1343,6 +1353,7 @@ static bool OnPiece(const char *utf8, void *user) {
         _lastResultRound = resRound;
         BOOL won = [res isEqualToString:@"win"];
         if (won) _gameWins++; else _gameLosses++;
+        _streak = won ? MAX(0, _streak) + 1 : MIN(0, _streak) - 1;
         _parsed = tft_parse_state_text(_input.text.UTF8String ?: "");
         tft_predictor_record_round(&_predictor, &_parsed, won);
         [self savePredictorState];
@@ -1353,7 +1364,12 @@ static bool OnPiece(const char *utf8, void *user) {
         [self savePlacement:place];
         [self flashStatus:[NSString stringWithFormat:TFTL(@"Đã tự ghi kết quả trận: hạng %ld.", @"Game result saved: #%ld."), (long)place]];
     }
-    [NSUserDefaults.standardUserDefaults setObject:@{@"w": @(_gameWins), @"l": @(_gameLosses), @"r": _lastResultRound ?: @"", @"p": @(_placementSaved)} forKey:@"gameWL"];
+    [NSUserDefaults.standardUserDefaults setObject:@{@"w": @(_gameWins), @"l": @(_gameLosses), @"r": _lastResultRound ?: @"", @"p": @(_placementSaved), @"s": @(_streak)} forKey:@"gameWL"];
+    NSArray *shop = [self matchShop:st[@"bottom"]];
+    if (shop.count >= 2 && ![shop isEqualToArray:_liveShop]) {
+        _liveShop = shop;
+        [_statePanel applyScreenShop:shop];
+    }
     BOOL changedPanel = [_statePanel applyScreenRound:r gold:g level:l];   // tự làm mới HUD nếu có thay đổi
     BOOL nowIn = [self inMatch];
     if (!changedPanel && (nowIn != _wasInMatch || [st[@"changed"] boolValue])) [self refreshHUDFromState];
@@ -1379,6 +1395,103 @@ static bool OnPiece(const char *utf8, void *user) {
     _parsed = tft_parse_state_text(_input.text.UTF8String ?: "");
     tft_predictor_record_match(&_predictor, &_parsed, (int)place, 0);
     [self savePredictorState];
+}
+
+static NSString *FoldName(NSString *s) {
+    NSString *f = [[s stringByFoldingWithOptions:NSDiacriticInsensitiveSearch | NSCaseInsensitiveSearch locale:nil] lowercaseString];
+    f = [f stringByReplacingOccurrencesOfString:@"đ" withString:@"d"];
+    NSMutableString *o = [NSMutableString string];
+    for (NSUInteger i = 0; i < f.length; i++) { unichar c = [f characterAtIndex:i]; if (isalnum(c)) [o appendFormat:@"%C", c]; }
+    return o;
+}
+
+static NSInteger EditDistance(NSString *a, NSString *b) {
+    NSUInteger n = a.length, m = b.length;
+    if (labs((long)n - (long)m) > 2) return 99;
+    NSMutableArray<NSNumber *> *prev = [NSMutableArray array], *cur = [NSMutableArray array];
+    for (NSUInteger j = 0; j <= m; j++) [prev addObject:@(j)];
+    for (NSUInteger i = 1; i <= n; i++) {
+        [cur removeAllObjects];
+        [cur addObject:@(i)];
+        for (NSUInteger j = 1; j <= m; j++) {
+            NSInteger c = [a characterAtIndex:i - 1] == [b characterAtIndex:j - 1] ? 0 : 1;
+            [cur addObject:@(MIN(MIN(prev[j].integerValue + 1, cur[j - 1].integerValue + 1), prev[j - 1].integerValue + c))];
+        }
+        prev = [cur mutableCopy];
+    }
+    return prev[m].integerValue;
+}
+
+// Dò tên tướng trong chữ đọc được ở phần dưới màn hình (thẻ shop có tên tướng). Trả về tên theo thứ tự trái → phải.
+- (NSArray<NSString *> *)matchShop:(id)bottom {
+    if (![bottom isKindOfClass:NSArray.class]) return @[];
+    NSArray *champs = [TFTMetaStore.shared allChampions];
+    if (!champs.count) return @[];
+    NSMutableArray *hits = [NSMutableArray array];
+    NSMutableSet *used = [NSMutableSet set];
+    for (NSArray *e in bottom) {
+        if (![e isKindOfClass:NSArray.class] || e.count < 3) continue;
+        NSString *t = FoldName(e[0]);
+        if (t.length < 2) continue;
+        NSString *best = nil;
+        for (NSDictionary *c in champs) {
+            NSString *cn = FoldName(c[@"name"]);
+            if (cn.length < 2) continue;
+            if ([t isEqualToString:cn] || (cn.length >= 5 && EditDistance(t, cn) <= 1)) { best = c[@"name"]; break; }
+        }
+        if (best && ![used containsObject:best]) { [used addObject:best]; [hits addObject:@[best, e[1]]]; }
+    }
+    [hits sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) { return [a[1] compare:b[1]]; }];
+    NSMutableArray *names = [NSMutableArray array];
+    for (NSArray *h in hits) if (names.count < 5) [names addObject:h[0]];
+    return names;
+}
+
+// Lời khuyên shop: mua tướng của đội, giữ tướng để lên sao, giữ chặn carry meta khi dư vàng.
+- (NSString *)shopAdviceLine {
+    if (_liveShop.count < 2 || !_selectedComp) return nil;
+    NSMutableSet *mine = [NSMutableSet set];
+    for (TFTMetaUnit *u in _selectedComp.units) [mine addObject:FoldName(u.name)];
+    for (NSNumber *L in @[@4, @5, @6, @7, @8, @9, @10]) for (TFTMetaUnit *u in [_guide boardForLevel:L.integerValue]) [mine addObject:FoldName(u.name)];
+    NSMutableSet *metaCarries = [NSMutableSet set];
+    for (TFTMetaComp *c in TFTMetaStore.shared.comps) {
+        if (([c.tier isEqualToString:@"S"] || [c.tier isEqualToString:@"A"]) && c.carryName.length && ![c.compId isEqualToString:_selectedComp.compId])
+            [metaCarries addObject:FoldName(c.carryName)];
+    }
+    NSInteger gold = _parsed.valid ? _parsed.gold : _statePanel.gold;
+    NSMutableArray *buy = [NSMutableArray array], *deny = [NSMutableArray array];
+    for (NSString *n in _liveShop) {
+        NSString *f = FoldName(n);
+        if ([mine containsObject:f]) [buy addObject:n];
+        else if (gold >= 50 && [metaCarries containsObject:f]) [deny addObject:n];
+    }
+    NSMutableArray *parts = [NSMutableArray array];
+    if (buy.count) [parts addObject:[NSString stringWithFormat:TFTL(@"🛒 Mua: %@", @"🛒 Buy: %@"), [buy componentsJoinedByString:@", "]]];
+    if (deny.count) [parts addObject:[NSString stringWithFormat:TFTL(@"🛡 Giữ chặn đối thủ: %@", @"🛡 Hold to deny: %@"), [deny componentsJoinedByString:@", "]]];
+    if (!parts.count) [parts addObject:TFTL(@"🛒 Shop không có tướng của đội", @"🛒 No comp units in shop")];
+    return [parts componentsJoinedByString:@" · "];
+}
+
+// Lãi vàng thời gian thực: 5 cơ bản + lãi (1 mỗi 10 vàng, tối đa 5) + chuỗi thắng/thua (+1 nếu thắng vòng PvP).
+- (NSInteger)incomeEstimate {
+    NSInteger gold = _parsed.valid ? _parsed.gold : _statePanel.gold;
+    if (gold < 0) return -1;
+    NSInteger interest = MIN(5, gold / 10);
+    NSInteger s = labs((long)_streak);
+    NSInteger streakBonus = s >= 5 ? 3 : (s == 4 ? 2 : (s >= 2 ? 1 : 0));
+    return 5 + interest + streakBonus;
+}
+
+- (NSString *)incomeLine {
+    NSInteger gold = _parsed.valid ? _parsed.gold : _statePanel.gold;
+    NSInteger inc = [self incomeEstimate];
+    if (inc < 0) return nil;
+    NSMutableArray *p = [NSMutableArray array];
+    [p addObject:[NSString stringWithFormat:TFTL(@"💰 Lãi %ld · vòng sau ≈ +%ld", @"💰 Interest %ld · next ≈ +%ld"), (long)MIN(5, gold / 10), (long)inc]];
+    if (_streak >= 2) [p addObject:[NSString stringWithFormat:TFTL(@"chuỗi thắng %ld", @"win streak %ld"), (long)_streak]];
+    else if (_streak <= -2) [p addObject:[NSString stringWithFormat:TFTL(@"chuỗi thua %ld", @"loss streak %ld"), (long)-_streak]];
+    if (gold < 50) [p addObject:[NSString stringWithFormat:TFTL(@"thiếu %ld tới mốc %ld", @"%ld to %ld"), (long)(10 - gold % 10), (long)((gold / 10 + 1) * 10)]];
+    return [p componentsJoinedByString:@" · "];
 }
 
 // "Ván này 3T–2B (60%) · 12 trận: hạng TB 4.1 · Top4 58% · Top1 2"
@@ -1504,6 +1617,10 @@ static bool OnPiece(const char *utf8, void *user) {
         NSString *u = TFTCarouselUnitsLine(_selectedComp);
         if (u.length) [shortAdv insertObject:[NSString stringWithFormat:TFTL(@"🎯 Tướng nên bắt: %@", @"🎯 Grab: %@"), u] atIndex:0];
     }
+    NSString *inc = [self incomeLine];
+    NSString *shopLine = [self shopAdviceLine];
+    if (shopLine) [shortAdv insertObject:shopLine atIndex:0];
+    if (inc) m.footer = m.footer.length ? [NSString stringWithFormat:@"%@ · %@", inc, m.footer] : inc;
     if (!_selectedComp) m.alert = TFTL(@"Chưa chọn đội — mở app chọn đội meta", @"No comp yet — open the app to pick one");
     // Chỉ giữ 1 mốc kế tiếp + 1 gợi ý mua/bán cho đỡ rối.
     if (shortAdv.count > 2) [shortAdv removeObjectsInRange:NSMakeRange(2, shortAdv.count - 2)];
