@@ -2,6 +2,7 @@
 #import "tft_comp_views.h"
 #import "tft_lang.h"
 #import <ReplayKit/ReplayKit.h>
+#import <AVFoundation/AVFoundation.h>
 #include <sys/socket.h>
 #include <netinet/in.h>
 #include <arpa/inet.h>
@@ -10,6 +11,45 @@
 
 NSString *const TFTScreenStateNotification = @"TFTScreenStateNotification";
 static const uint16_t kTFTLinkPort = 47823;
+
+// Giữ app chạy nền khi đang Live (iOS dừng app ở nền sau vài giây nếu không có âm thanh/PiP):
+// phát âm thanh im lặng, trộn chung với tiếng game nên không ảnh hưởng gì.
+@interface TFTKeepAlive : NSObject
++ (void)setActive:(BOOL)on;
+@end
+
+@implementation TFTKeepAlive
+static AVAudioPlayer *gSilence;
+
+static NSData *SilentWAV(void) {
+    const uint32_t rate = 8000, n = rate;   // 1 giây, 8 kHz, 16-bit mono
+    NSMutableData *d = [NSMutableData data];
+    uint32_t dataLen = n * 2, riffLen = 36 + dataLen, fmtLen = 16, byteRate = rate * 2;
+    uint16_t pcm = 1, ch = 1, align = 2, bits = 16;
+    [d appendBytes:"RIFF" length:4]; [d appendBytes:&riffLen length:4]; [d appendBytes:"WAVE" length:4];
+    [d appendBytes:"fmt " length:4]; [d appendBytes:&fmtLen length:4]; [d appendBytes:&pcm length:2]; [d appendBytes:&ch length:2];
+    [d appendBytes:&rate length:4]; [d appendBytes:&byteRate length:4]; [d appendBytes:&align length:2]; [d appendBytes:&bits length:2];
+    [d appendBytes:"data" length:4]; [d appendBytes:&dataLen length:4];
+    [d increaseLengthBy:dataLen];
+    return d;
+}
+
++ (void)setActive:(BOOL)on {
+    if (on) {
+        if (gSilence.isPlaying) return;
+        [[AVAudioSession sharedInstance] setCategory:AVAudioSessionCategoryPlayback withOptions:AVAudioSessionCategoryOptionMixWithOthers error:nil];
+        [[AVAudioSession sharedInstance] setActive:YES error:nil];
+        if (!gSilence) {
+            gSilence = [[AVAudioPlayer alloc] initWithData:SilentWAV() error:nil];
+            gSilence.numberOfLoops = -1;
+            gSilence.volume = 0;
+        }
+        [gSilence play];
+    } else if (gSilence.isPlaying) {
+        [gSilence stop];
+    }
+}
+@end
 
 @implementation TFTScreenLink {
     int _fd;
@@ -68,7 +108,9 @@ static const uint16_t kTFTLinkPort = 47823;
         NSDictionary *st = buf.length ? [NSJSONSerialization JSONObjectWithData:buf options:0 error:nil] : nil;
         if (![st isKindOfClass:NSDictionary.class]) continue;
         dispatch_async(dispatch_get_main_queue(), ^{
+            BOOL wasLive = self->_live;
             self->_live = [st[@"live"] boolValue];
+            if (self->_live != wasLive || self->_live) [TFTKeepAlive setActive:self->_live];
             self->_lastState = st;
             self->_lastTime = CFAbsoluteTimeGetCurrent();
             [NSNotificationCenter.defaultCenter postNotificationName:TFTScreenStateNotification object:self userInfo:st];
