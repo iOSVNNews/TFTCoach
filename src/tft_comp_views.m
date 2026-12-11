@@ -230,6 +230,7 @@ UIColor *TFTCostColor(NSInteger cost) {
         case 3: return [UIColor colorWithRed:0.22 green:0.56 blue:0.98 alpha:1];
         case 4: return [UIColor colorWithRed:0.74 green:0.36 blue:0.96 alpha:1];
         case 5: return [UIColor colorWithRed:0.98 green:0.74 blue:0.20 alpha:1];
+        case 6: case 7: case 8: return [UIColor colorWithRed:1.0 green:0.38 blue:0.55 alpha:1];   // tướng đặc biệt / mở khoá
         default: return [UIColor colorWithWhite:0.5 alpha:1];
     }
 }

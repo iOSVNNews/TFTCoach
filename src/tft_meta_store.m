@@ -93,6 +93,7 @@ NSString *TFTFormatGameText(NSString *raw, NSDictionary *source) {
         [s replaceCharactersInRange:m.range withString:t.length ? t : @"?"];
     }
     NSString *out = [s stringByReplacingOccurrencesOfString:@"<br>" withString:@" "];
+    out = [[NSRegularExpression regularExpressionWithPattern:@"%i:[A-Za-z0-9_]+%\\s*" options:0 error:nil] stringByReplacingMatchesInString:out options:0 range:NSMakeRange(0, out.length) withTemplate:@""];
     out = [out stringByReplacingOccurrencesOfString:@"<br/>" withString:@" "];
     out = [[NSRegularExpression regularExpressionWithPattern:@"<[^>]+>" options:0 error:nil] stringByReplacingMatchesInString:out options:0 range:NSMakeRange(0, out.length) withTemplate:@""];
     out = [[NSRegularExpression regularExpressionWithPattern:@"%i:[A-Za-z]+%" options:0 error:nil] stringByReplacingMatchesInString:out options:0 range:NSMakeRange(0, out.length) withTemplate:@""];
@@ -506,6 +507,7 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
         it.key = api;
         it.name = name;
         it.imageURL = [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/items/%@.png", low];
+        it.desc = TFTFormatGameText(Str(d[@"desc"]), d);
         NSMutableArray *parts = [NSMutableArray array];
         for (id ck in comp) {
             NSDictionary *cd = Dict(ref[Str(ck)]);
@@ -535,6 +537,7 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
         it.key = Str(d[@"key"]);
         it.name = name;
         it.imageURL = Str(d[@"imageUrl"]);
+        it.desc = TFTFormatGameText(Str(d[@"desc"]), @{});
         it.components = @[];
         [dest addObject:it];
         [have addObject:name.lowercaseString];
@@ -1115,7 +1118,7 @@ static NSString *LcRole(NSString *r) {
         NSString *name = Str(a[@"name"]), *api = Str(a[@"apiName"]);
         if (name.length < 3) continue;
         [out addObject:@{@"name": name, @"key": [api hasPrefix:@"DA_"] ? [api substringFromIndex:3] : api,
-                         @"rarity": Str(a[@"rarity"]), @"tier": tierOf[api] ?: @"", @"api": api}];
+                         @"rarity": Str(a[@"rarity"]), @"tier": tierOf[api] ?: @"", @"api": api, @"desc": TFTFormatGameText(Str(a[@"desc"]), a) ?: @""}];
     }
     return out;
 }
@@ -1127,11 +1130,12 @@ static NSString *LcRole(NSString *r) {
         NSDictionary *d = Dict(x);
         NSInteger cost = [d[@"cost"] integerValue];
         NSString *name = Str(d[@"name"]), *key = Str(d[@"apiName"]);
-        if (cost < 1 || cost > 5 || name.length < 2 || !Arr(d[@"traits"]).count) continue;
+        if (cost < 1 || cost > 8 || name.length < 2 || !Arr(d[@"traits"]).count) continue;   // gồm cả tướng đặc biệt giá 7 (mở khoá)
         NSString *tags = [[Arr(d[@"roleTags"]) componentsJoinedByString:@" "] stringByAppendingString:Str(d[@"role"])].lowercaseString;
         NSString *role = [tags containsString:@"tank"] ? @"tank" : [tags containsString:@"assassin"] ? @"assassin" :
                          [tags containsString:@"fighter"] ? @"fighter" : @"carry";
-        [out addObject:@{@"name": name, @"key": key, @"cost": @(cost), @"role": role,
+        NSString *trait = Str([Arr(d[@"traits"]) firstObject]);
+        [out addObject:@{@"name": name, @"key": key, @"cost": @(cost), @"role": role, @"unlock": UnlockText(d), @"trait": trait,
                          @"image": [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/champions/%@.png", key.lowercaseString]}];
         [names addObject:name.lowercaseString];
     }
@@ -1141,9 +1145,11 @@ static NSString *LcRole(NSString *r) {
         NSDictionary *c = Dict(x);
         NSString *name = Str(c[@"name"]);
         NSInteger cost = [[Arr(c[@"cost"]) firstObject] integerValue];
-        if (name.length < 2 || cost < 1 || cost > 5 || [c[@"isHidden"] boolValue] || [names containsObject:name.lowercaseString]) continue;
+        if (name.length < 2 || cost < 1 || cost > 8 || [c[@"isHidden"] boolValue] || [names containsObject:name.lowercaseString]) continue;
         [names addObject:name.lowercaseString];
-        [out addObject:@{@"name": name, @"key": Str(c[@"key"]), @"cost": @(cost), @"role": LcRole(Str(c[@"role"])), @"image": Str(c[@"imageUrl"])}];
+        NSString *unlock = [c[@"unlock"] isKindOfClass:NSDictionary.class] ? TFTFormatGameText(Str(c[@"unlock"][@"desc"]), @{}) : @"";
+        [out addObject:@{@"name": name, @"key": Str(c[@"key"]), @"cost": @(cost), @"role": LcRole(Str(c[@"role"])), @"image": Str(c[@"imageUrl"]),
+                         @"unlock": unlock ?: @"", @"trait": @""}];
     }
     return out;
 }

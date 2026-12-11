@@ -1951,6 +1951,13 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
     if (lvl) [shortAdv insertObject:lvl atIndex:MIN(events, shortAdv.count)];
     NSString *pos = [self positioningLine:m.level];
     if (pos) [shortAdv insertObject:pos atIndex:MIN(events + (lvl ? 1 : 0), shortAdv.count)];
+    // Tướng cần mở khoá trong đội: nhắc điều kiện mở khoá (đến khi có trên bàn).
+    for (TFTMetaUnit *u in ([_guide boardForLevel:m.level > 0 ? m.level : 8] ?: _selectedComp.units)) {
+        if (!u.unlock.length) continue;
+        NSString *ul = [NSString stringWithFormat:TFTL(@"🔓 Mở khoá %@: %@", @"🔓 Unlock %@: %@"), u.name, u.unlock];
+        [shortAdv insertObject:ul atIndex:MIN(events + 1, shortAdv.count)];
+        break;
+    }
     if (shortAdv.count > 4) [shortAdv removeObjectsInRange:NSMakeRange(4, shortAdv.count - 4)];
     m.metaLine = [shortAdv componentsJoinedByString:@"\n"];   // mỗi gợi ý 1 dòng, hiện đủ chữ
 

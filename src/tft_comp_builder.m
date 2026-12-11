@@ -39,6 +39,7 @@
 @property (nonatomic, strong) UIStackView *itemsRow;
 @property (nonatomic, copy) NSString *key;
 @property (nonatomic) BOOL picked;
+- (void)setLocked:(BOOL)locked;
 @end
 
 @implementation TFTPickTile
@@ -72,6 +73,15 @@
     }
     return self;
 }
+- (void)setLocked:(BOOL)locked {
+    if (!locked) return;
+    CGFloat side = _image.bounds.size.width;
+    UIImageView *lk = [[UIImageView alloc] initWithFrame:CGRectMake(side - 17, -3, 20, 20)];
+    lk.image = TFTBadgeIcon(@"lock.fill", [UIColor colorWithRed:1.0 green:0.38 blue:0.55 alpha:1], 40);
+    lk.userInteractionEnabled = NO;
+    [self addSubview:lk];
+}
+
 - (void)setPicked:(BOOL)picked {
     _picked = picked;
     _image.alpha = picked ? 0.35 : 1;
@@ -341,7 +351,7 @@ static NSInteger TierRank(NSString *t) {
     UIControl *row = [UIControl new];
     row.backgroundColor = picked ? [UIColor colorWithRed:0.55 green:0.35 blue:0.95 alpha:0.25] : [UIColor colorWithWhite:1 alpha:0.05];
     row.layer.cornerRadius = 10;
-    [row.heightAnchor constraintEqualToConstant:46].active = YES;
+    [row.heightAnchor constraintGreaterThanOrEqualToConstant:52].active = YES;
     UIImageView *iv = [UIImageView new];
     iv.translatesAutoresizingMaskIntoConstraints = NO;
     iv.layer.cornerRadius = 6;
@@ -359,16 +369,26 @@ static NSInteger TierRank(NSString *t) {
     tier.text = [a[@"tier"] length] ? a[@"tier"] : @"";
     tier.font = TFTRoundedFont(13, UIFontWeightBold);
     tier.textColor = TFTTierColor(a[@"tier"] ?: @"");
-    for (UIView *v in @[iv, name, tier]) [row addSubview:v];
+    UILabel *desc = [UILabel new];
+    desc.translatesAutoresizingMaskIntoConstraints = NO;
+    desc.text = a[@"desc"] ?: @"";
+    desc.font = TFTRoundedFont(12, UIFontWeightRegular);
+    desc.textColor = [UIColor colorWithWhite:0.7 alpha:1];
+    desc.numberOfLines = 3;
+    for (UIView *v in @[iv, name, tier, desc]) [row addSubview:v];
     [NSLayoutConstraint activateConstraints:@[
         [iv.leadingAnchor constraintEqualToAnchor:row.leadingAnchor constant:8],
-        [iv.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+        [iv.topAnchor constraintEqualToAnchor:row.topAnchor constant:10],
         [iv.widthAnchor constraintEqualToConstant:32], [iv.heightAnchor constraintEqualToConstant:32],
         [name.leadingAnchor constraintEqualToAnchor:iv.trailingAnchor constant:10],
-        [name.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+        [name.topAnchor constraintEqualToAnchor:row.topAnchor constant:8],
         [name.trailingAnchor constraintLessThanOrEqualToAnchor:tier.leadingAnchor constant:-8],
         [tier.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-12],
-        [tier.centerYAnchor constraintEqualToAnchor:row.centerYAnchor],
+        [tier.centerYAnchor constraintEqualToAnchor:name.centerYAnchor],
+        [desc.leadingAnchor constraintEqualToAnchor:name.leadingAnchor],
+        [desc.trailingAnchor constraintEqualToAnchor:row.trailingAnchor constant:-12],
+        [desc.topAnchor constraintEqualToAnchor:name.bottomAnchor constant:2],
+        [desc.bottomAnchor constraintEqualToAnchor:row.bottomAnchor constant:-8],
     ]];
     TFTAddPressAnimation(row);
     return row;
@@ -637,7 +657,7 @@ static NSInteger TierRank(NSString *t) {
     [_search addTarget:self action:@selector(reloadPalette) forControlEvents:UIControlEventEditingChanged];
     [_search.heightAnchor constraintEqualToConstant:38].active = YES;
     [st addArrangedSubview:_search];
-    _costSeg = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Tất cả", @"All"), @"1", @"2", @"3", @"4", @"5"]];
+    _costSeg = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Tất cả", @"All"), @"1", @"2", @"3", @"4", @"5", @"🔒"]];
     _costSeg.selectedSegmentIndex = 0;
     [_costSeg addTarget:self action:@selector(reloadPalette) forControlEvents:UIControlEventValueChanged];
     [st addArrangedSubview:_costSeg];
@@ -856,7 +876,7 @@ static NSInteger TierRank(NSString *t) {
         if (![c[@"key"] isEqualToString:key]) continue;
         TFTMetaUnit *u = [TFTMetaUnit new];
         u.key = c[@"key"]; u.name = c[@"name"]; u.cost = [c[@"cost"] integerValue];
-        u.star = 2; u.role = c[@"role"] ?: @""; u.unlock = @""; u.items = @[];
+        u.star = 2; u.role = c[@"role"] ?: @""; u.unlock = c[@"unlock"] ?: @""; u.items = @[];
         u.imageURL = [c[@"image"] length] ? c[@"image"] : [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/champions/%@.png", u.key.lowercaseString];
         return u;
     }
@@ -909,7 +929,14 @@ static NSInteger TierRank(NSString *t) {
     NSInteger cell = [_board cellAtPoint:[g locationInView:_board]];
     TFTMetaUnit *u = cell >= 0 ? [_board unitAtCell:cell] : nil;
     if (!u) return;
-    UIAlertController *ac = [UIAlertController alertControllerWithTitle:u.name message:TFTL(@"Kéo trang bị từ bảng bên dưới thả lên tướng để lắp đồ.", @"Drag items from below onto the unit to equip.") preferredStyle:UIAlertControllerStyleActionSheet];
+    NSMutableString *msg = [NSMutableString string];
+    if (u.unlock.length) [msg appendFormat:TFTL(@"🔓 Cách mở khoá: %@\n\n", @"🔓 How to unlock: %@\n\n"), u.unlock];
+    if (u.items.count) {
+        for (TFTMetaItem *it in u.items) [msg appendFormat:@"• %@%@\n", it.name, it.desc.length ? [@": " stringByAppendingString:it.desc] : @""];
+        [msg appendString:@"\n"];
+    }
+    [msg appendString:TFTL(@"Kéo trang bị từ bảng bên dưới thả lên tướng để lắp đồ.", @"Drag items from below onto the unit to equip.")];
+    UIAlertController *ac = [UIAlertController alertControllerWithTitle:u.name message:msg preferredStyle:UIAlertControllerStyleActionSheet];
     NSMutableArray<TFTMetaItem *> *rec = [NSMutableArray array];
     for (NSString *k in [TFTMetaStore.shared recommendedItemKeysForChampionName:u.name]) {
         TFTMetaItem *it = [self itemForKey:k];
@@ -1024,7 +1051,12 @@ static NSInteger TierRank(NSString *t) {
 // Chạm nhanh vào tướng ở bảng chọn: thêm vào ô trống (hoặc bỏ nếu đã có).
 - (void)paletteTapped:(TFTPickTile *)t {
     if (_paletteSeg.selectedSegmentIndex == 1) {
-        UIAlertController *a = [UIAlertController alertControllerWithTitle:nil message:TFTL(@"Giữ và kéo trang bị thả lên tướng trên bàn cờ.", @"Hold and drag the item onto a unit on the board.") preferredStyle:UIAlertControllerStyleAlert];
+        TFTMetaItem *it = [self itemForKey:t.key];
+        NSMutableString *msg = [NSMutableString string];
+        if (it.components.count >= 2) [msg appendFormat:TFTL(@"Ghép từ: %@ + %@\n\n", @"Built from: %@ + %@\n\n"), it.components[0].name, it.components[1].name];
+        if (it.desc.length) [msg appendFormat:@"%@\n\n", it.desc];
+        [msg appendString:TFTL(@"Giữ và kéo món này thả lên tướng trên bàn cờ để lắp.", @"Hold and drag this item onto a unit on the board.")];
+        UIAlertController *a = [UIAlertController alertControllerWithTitle:it.name ?: @"" message:msg preferredStyle:UIAlertControllerStyleAlert];
         [a addAction:[UIAlertAction actionWithTitle:@"OK" style:UIAlertActionStyleDefault handler:nil]];
         [self presentViewController:a animated:YES completion:nil];
         return;
@@ -1062,18 +1094,25 @@ static NSInteger TierRank(NSString *t) {
             shown++;
         }
     } else {
-        NSInteger cost = _costSeg.selectedSegmentIndex;
+        NSInteger cost = _costSeg.selectedSegmentIndex;   // 6 = tướng mở khoá / đặc biệt
+        NSMutableDictionary *nameCount = [NSMutableDictionary dictionary];
+        for (NSDictionary *c in [TFTMetaStore.shared allChampions]) nameCount[c[@"name"]] = @([nameCount[c[@"name"]] integerValue] + 1);
         NSArray *sorted = [[TFTMetaStore.shared allChampions] sortedArrayUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
             NSComparisonResult r = [a[@"cost"] compare:b[@"cost"]];
             return r != NSOrderedSame ? r : [a[@"name"] localizedCompare:b[@"name"]];
         }];
         for (NSDictionary *c in sorted) {
-            if (cost > 0 && [c[@"cost"] integerValue] != cost) continue;
+            BOOL locked = [c[@"unlock"] length] > 0 || [c[@"cost"] integerValue] > 5;
+            if (cost == 6) { if (!locked) continue; }
+            else if (cost > 0 && [c[@"cost"] integerValue] != cost) continue;
             if (q.length && ![[c[@"name"] lowercaseString] containsString:q]) continue;
             NSString *url = [c[@"image"] length] ? c[@"image"] : [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/champions/%@.png", [c[@"key"] lowercaseString]];
-            TFTPickTile *t = [[TFTPickTile alloc] initWithURL:url title:c[@"name"] border:TFTCostColor([c[@"cost"] integerValue]) side:56];
+            NSString *title = c[@"name"];
+            if ([nameCount[title] integerValue] > 1 && [c[@"trait"] length]) title = [NSString stringWithFormat:@"%@ (%@)", title, c[@"trait"]];
+            TFTPickTile *t = [[TFTPickTile alloc] initWithURL:url title:title border:TFTCostColor([c[@"cost"] integerValue]) side:56];
             t.key = c[@"key"];
             t.picked = [self teamUnit:c[@"key"]] != nil;
+            [t setLocked:locked];
             [self wireTile:t];
             [_palette addSubview:t];
             shown++;
