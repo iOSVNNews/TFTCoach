@@ -32,6 +32,8 @@ static const uint16_t kTFTLinkPort = 47823;
     CFAbsoluteTime _roundSeenAt;            // lần cuối thấy chữ vòng đấu
     NSString *_phase, *_candPhase;          // lobby / queue / found / loading / match
     int _phaseHits;
+    BOOL _rotated, _rotateLeft;
+    NSArray *_lastShop;
     NSInteger _placement;                   // hạng cuối trận (0 = chưa có)
 }
 
@@ -87,40 +89,67 @@ static CGImageRef CropScaled(CIImage *img, CIContext *ctx, CGRect norm, CGFloat 
     return [ctx createCGImage:c fromRect:c.extent];
 }
 
+static NSArray<VNRecognizedTextObservation *> *OCR(CIImage *img, CIContext *ctx, CGRect roi, CGFloat maxW) {
+    CGImageRef cg = CropScaled(img, ctx, roi, maxW);
+    if (!cg) return @[];
+    VNRecognizeTextRequest *r = MakeRequest();
+    [[[VNImageRequestHandler alloc] initWithCGImage:cg options:@{}] performRequests:@[r] error:nil];
+    CGImageRelease(cg);
+    return r.results ?: @[];
+}
+
+// Tâm chữ theo toạ độ cả màn hình (chuẩn hoá, gốc dưới-trái).
+static CGPoint Center(VNRecognizedTextObservation *ob, CGRect roi) {
+    CGRect b = ob.boundingBox;
+    return CGPointMake(roi.origin.x + (b.origin.x + b.size.width / 2) * roi.size.width,
+                       roi.origin.y + (b.origin.y + b.size.height / 2) * roi.size.height);
+}
+
+// Chỉ lấy số trong chữ ngắn như "4", "@4", "e 32" (icon đồng xu hay bị đọc thành 1–2 ký tự lạ).
+static NSInteger NumberIn(NSString *s) {
+    static NSRegularExpression *re;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ re = [NSRegularExpression regularExpressionWithPattern:@"^\\D{0,2}\\s*(\\d{1,3})\\s*$" options:0 error:nil]; });
+    NSTextCheckingResult *m = [re firstMatchInString:s options:0 range:NSMakeRange(0, s.length)];
+    return m ? [[s substringWithRange:[m rangeAtIndex:1]] integerValue] : -1;
+}
+
 - (void)readFrame:(CVPixelBufferRef)px orientation:(CGImagePropertyOrientation)ori {
     static CIContext *ctx;
     static dispatch_once_t once;
-    dispatch_once(&once, ^{ ctx = [CIContext contextWithOptions:@{kCIContextCacheIntermediates: @NO, kCIContextUseSoftwareRenderer: @NO}]; });
-    CIImage *img = [[CIImage imageWithCVPixelBuffer:px] imageByApplyingCGOrientation:ori];
+    dispatch_once(&once, ^{ ctx = [CIContext contextWithOptions:@{kCIContextCacheIntermediates: @NO}]; });
+    CIImage *raw = [CIImage imageWithCVPixelBuffer:px];
+    CIImage *img = [raw imageByApplyingCGOrientation:ori];
     img = [img imageByApplyingTransform:CGAffineTransformMakeTranslation(-img.extent.origin.x, -img.extent.origin.y)];
-    // Vùng trên (vòng đấu) và vùng dưới (vàng, cấp). Toạ độ chuẩn hoá, gốc dưới-trái.
-    CGRect topROI = CGRectMake(0.15, 0.70, 0.70, 0.30);
-    CGRect botROI = CGRectMake(0.0, 0.0, 1.0, 0.45);
-    CGImageRef topImg = CropScaled(img, ctx, topROI, 1100);
-    CGImageRef botImg = CropScaled(img, ctx, botROI, 1400);
-    VNRecognizeTextRequest *top = MakeRequest(), *bot = MakeRequest();
-    if (topImg) [[[VNImageRequestHandler alloc] initWithCGImage:topImg options:@{}] performRequests:@[top] error:nil];
-    if (botImg) [[[VNImageRequestHandler alloc] initWithCGImage:botImg options:@{}] performRequests:@[bot] error:nil];
-    if (topImg) CGImageRelease(topImg);
-    if (botImg) CGImageRelease(botImg);
-    // Vùng giữa (cách 1 khung): chữ Thắng/Thua sau giao tranh và hạng cuối trận.
-    VNRecognizeTextRequest *mid = nil;
-    if ((++_frame % 2) == 0) {
-        CGImageRef midImg = CropScaled(img, ctx, CGRectMake(0.2, 0.25, 0.6, 0.5), 1000);
-        if (midImg) {
-            mid = MakeRequest();
-            [[[VNImageRequestHandler alloc] initWithCGImage:midImg options:@{}] performRequests:@[mid] error:nil];
-            CGImageRelease(midImg);
-        }
+    // Game chơi ngang. Nếu iOS gửi khung dọc thì thử xoay 2 chiều, nhớ chiều nào đọc ra chữ.
+    if (img.extent.size.height > img.extent.size.width) {
+        CGImagePropertyOrientation tryO = _rotateLeft ? kCGImagePropertyOrientationLeft : kCGImagePropertyOrientationRight;
+        img = [[raw imageByApplyingCGOrientation:tryO] imageByApplyingTransform:CGAffineTransformIdentity];
+        img = [img imageByApplyingTransform:CGAffineTransformMakeTranslation(-img.extent.origin.x, -img.extent.origin.y)];
+        _rotated = YES;
+    } else {
+        _rotated = NO;
     }
+
+    // Vị trí theo giao diện TFT mobile bản VN (màn hình ngang):
+    CGRect roundROI = CGRectMake(0.30, 0.90, 0.42, 0.10);   // "1-3" giữa mép trên
+    CGRect shopROI  = CGRectMake(0.34, 0.60, 0.66, 0.24);   // 5 thẻ shop (tên tướng) ở phía trên
+    CGRect levelROI = CGRectMake(0.00, 0.00, 0.22, 0.26);   // "Mua XP", ô cấp, "0/2"
+    CGRect goldROI  = CGRectMake(0.80, 0.00, 0.20, 0.40);   // nút vàng góc dưới phải, "Đổi lại"
+    NSArray *roundObs = OCR(img, ctx, roundROI, 1000);
+    NSArray *levelObs = OCR(img, ctx, levelROI, 700);
+    NSArray *goldObs  = OCR(img, ctx, goldROI, 700);
+    NSArray *shopObs  = (_frame % 2 == 0) ? OCR(img, ctx, shopROI, 1300) : @[];
+    NSArray *midObs   = (_frame % 2 == 1) ? OCR(img, ctx, CGRectMake(0.2, 0.25, 0.6, 0.45), 1000) : @[];
+    _frame++;
+    if (_rotated && roundObs.count + levelObs.count + goldObs.count == 0 && (_frame % 3 == 0)) _rotateLeft = !_rotateLeft;   // sai chiều → đổi
 
     NSRegularExpression *roundRe = [NSRegularExpression regularExpressionWithPattern:@"(?:^|[^0-9])([1-7])\\s*[-–—]\\s*([1-7])(?:[^0-9]|$)" options:0 error:nil];
     NSRegularExpression *levelRe = [NSRegularExpression regularExpressionWithPattern:@"(cap|lv\\.?|lvl|level)\\s*:?\\s*(\\d{1,2})" options:0 error:nil];
-    NSRegularExpression *numRe = [NSRegularExpression regularExpressionWithPattern:@"^\\s*(\\d{1,3})\\s*$" options:0 error:nil];
 
     NSMutableArray *seen = [NSMutableArray array];
     NSString *round = nil; float roundConf = 0;
-    for (VNRecognizedTextObservation *ob in top.results) {
+    for (VNRecognizedTextObservation *ob in roundObs) {
         VNRecognizedText *t = [ob topCandidates:1].firstObject;
         if (!t) continue;
         [seen addObject:t.string];
@@ -131,35 +160,47 @@ static CGImageRef CropScaled(CIImage *img, CIContext *ctx, CGRect norm, CGFloat 
         }
     }
 
-    NSInteger level = -1, gold = -1; CGFloat goldH = 0;
-    NSMutableArray *bottomTexts = [NSMutableArray array];   // [chữ, x, y] để app dò tên tướng trong shop
-    for (VNRecognizedTextObservation *ob in bot.results) {
+    // Cấp: số đứng riêng trong ô tròn cạnh nút "Mua XP" (không lấy giá XP, không lấy "0/2").
+    NSInteger level = -1;
+    for (VNRecognizedTextObservation *ob in levelObs) {
         VNRecognizedText *t = [ob topCandidates:1].firstObject;
         if (!t) continue;
         [seen addObject:t.string];
-        if (bottomTexts.count < 40 && t.string.length >= 2) {
-            CGRect b = ob.boundingBox;
-            [bottomTexts addObject:@[t.string, @(botROI.origin.x + (b.origin.x + b.size.width / 2) * botROI.size.width),
-                                     @(botROI.origin.y + (b.origin.y + b.size.height / 2) * botROI.size.height)]];
-        }
         NSString *f = Fold(t.string);
         NSTextCheckingResult *lm = [levelRe firstMatchInString:f options:0 range:NSMakeRange(0, f.length)];
-        if (lm) {
-            NSInteger L = [[f substringWithRange:[lm rangeAtIndex:2]] integerValue];
-            if (L >= 1 && L <= 10) level = L;
-            continue;
-        }
-        // Vàng: một số đứng riêng, gần giữa màn hình phía dưới, chữ to nhất.
-        NSTextCheckingResult *nm = [numRe firstMatchInString:t.string options:0 range:NSMakeRange(0, t.string.length)];
-        if (!nm) continue;
-        CGRect bb = ob.boundingBox;   // chuẩn hoá theo ROI
-        CGFloat cx = botROI.origin.x + (bb.origin.x + bb.size.width / 2) * botROI.size.width;
-        CGFloat hgt = bb.size.height * botROI.size.height;
-        if (cx < 0.22 || cx > 0.78) continue;
-        NSInteger g = [[t.string substringWithRange:[nm rangeAtIndex:1]] integerValue];
-        if (g > 300) continue;
-        if (hgt > goldH) { goldH = hgt; gold = g; }
+        if (lm) { NSInteger L = [[f substringWithRange:[lm rangeAtIndex:2]] integerValue]; if (L >= 1 && L <= 10) level = L; continue; }
+        if ([f containsString:@"/"] || [f containsString:@"xp"] || [f containsString:@"mua"]) continue;
+        CGPoint c = Center(ob, levelROI);
+        NSInteger n = NumberIn(t.string);
+        if (n >= 1 && n <= 10 && c.x > 0.112 && c.x < 0.19 && c.y < 0.12) level = n;   // giá XP nằm ở x≈0.10
     }
+
+    // Vàng: số to nhất ở nút tròn góc dưới phải (bỏ dòng "Đổi lại 2").
+    NSInteger gold = -1; CGFloat goldH = 0;
+    for (VNRecognizedTextObservation *ob in goldObs) {
+        VNRecognizedText *t = [ob topCandidates:1].firstObject;
+        if (!t) continue;
+        [seen addObject:t.string];
+        CGPoint c = Center(ob, goldROI);
+        if (c.y > 0.22) continue;   // phía trên là nút Đổi lại
+        NSInteger n = NumberIn(t.string);
+        CGFloat hgt = ob.boundingBox.size.height * goldROI.size.height;
+        if (n >= 0 && n <= 300 && hgt > goldH) { goldH = hgt; gold = n; }
+    }
+
+    // Shop: chữ trên các thẻ (app dò tên tướng). Chỉ hàng tên ở đáy thẻ.
+    NSMutableArray *bottomTexts = [NSMutableArray array];
+    for (VNRecognizedTextObservation *ob in shopObs) {
+        VNRecognizedText *t = [ob topCandidates:1].firstObject;
+        if (!t || t.string.length < 2) continue;
+        [seen addObject:t.string];
+        CGPoint c = Center(ob, shopROI);
+        if (bottomTexts.count < 40) [bottomTexts addObject:@[t.string, @(c.x), @(c.y)]];
+    }
+    if (shopObs.count == 0 && _lastShop) bottomTexts = [_lastShop mutableCopy];   // khung không đọc shop: gửi lại lần trước
+    else _lastShop = bottomTexts;
+    VNRecognizeTextRequest *mid = nil;   // giữ tên biến cũ cho đoạn dưới
+    (void)mid;
 
     // Chỉ chấp nhận khi đọc giống nhau 2 lần liên tiếp để tránh nhiễu.
     BOOL changed = NO;
@@ -179,7 +220,7 @@ static CGImageRef CropScaled(CIImage *img, CIContext *ctx, CGRect norm, CGFloat 
     NSRegularExpression *winRe = [NSRegularExpression regularExpressionWithPattern:@"^(chien thang|thang|victory|win)!?$" options:0 error:nil];
     NSRegularExpression *loseRe = [NSRegularExpression regularExpressionWithPattern:@"^(that bai|thua|defeat|lose)!?$" options:0 error:nil];
     NSRegularExpression *placeRe = [NSRegularExpression regularExpressionWithPattern:@"^(hang|top|#|thu hang)\\s*#?\\s*([1-8])$" options:0 error:nil];
-    for (VNRecognizedTextObservation *ob in mid.results) {
+    for (VNRecognizedTextObservation *ob in midObs) {
         VNRecognizedText *t = [ob topCandidates:1].firstObject;
         if (!t || t.confidence < 0.4) continue;
         NSString *f = [Fold(t.string) stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceCharacterSet];

@@ -171,11 +171,12 @@ NSString *TFTLivePhaseText(NSString *phase) {
         [parts addObject:[NSString stringWithFormat:@"%@ %@", TFTL(@"Cấp", @"Level"), st[@"level"] ?: @"?"]];
         NSString *ph = TFTLivePhase();
         if (ph && ![ph isEqualToString:@"match"]) _status.text = [NSString stringWithFormat:@"%@: %@", TFTL(@"Trạng thái", @"State"), TFTLivePhaseText(ph)];
-        else _status.text = [NSString stringWithFormat:@"%@: %@", TFTL(@"Đọc được", @"Reading"), [parts componentsJoinedByString:@" · "]];
+        else _status.text = [NSString stringWithFormat:@"%@: %@\n%@", TFTL(@"Đọc được", @"Reading"), [parts componentsJoinedByString:@" · "],
+                             TFTL(@"Để HUD nổi ở góc trên bên trái, đừng che góc dưới phải (vàng) và hàng shop.", @"Keep the floating HUD top-left, away from gold (bottom-right) and the shop row.")];
         NSArray *seen = st[@"seen"];
         _seen.text = [seen isKindOfClass:NSArray.class] && seen.count ? [NSString stringWithFormat:@"OCR: %@", [seen componentsJoinedByString:@" | "]] : nil;
     } else {
-        _status.text = TFTL(@"Bấm nút, chọn \"TFT Coach Live\" → Bắt đầu phát, rồi mở game. App tự đọc vòng, vàng, cấp và tự bật HUD nổi. Nếu đã phát mà dòng này không đổi thành \"Đọc được…\", nghĩa là app chưa nhận được hình từ Live.",
+        _status.text = TFTL(@"Bấm nút, chọn \"TFT Coach Live\" → Bắt đầu phát, rồi mở game. App tự đọc vòng, vàng, cấp và tự bật HUD nổi. Kéo HUD nổi lên GÓC TRÊN BÊN TRÁI để không che số vàng và shop. Nếu đã phát mà dòng này không đổi thành \"Đọc được…\", nghĩa là app chưa nhận được hình từ Live.",
                             @"Tap, pick \"TFT Coach Live\" → Start Broadcast, then open the game. The app reads round, gold and level from the screen. Turn on Floating HUD to see tips while playing.");
         _seen.text = nil;
     }
