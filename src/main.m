@@ -22,10 +22,11 @@
 
 static NSString *const kModelFileName = @"tft-qwen3-0.6b-q8_0.gguf";
 // Thử lần lượt: bản sao trong Release của repo TFTCoach (tag "model"), rồi nguồn gốc 34306/LLM_TFT (Git LFS).
+// Nguồn tải model. Đầu danh sách: file .gguf bất kỳ trong Release "model" của repo TFTCoach (tìm qua API lúc bấm tải).
+static NSArray<NSString *> *gModelURLs;
 static NSArray<NSString *> *ModelURLs(void) {
-    return @[@"https://github.com/iOSVNNews/TFTCoach/releases/download/model/tft-qwen3-0.6b-q8_0.gguf",
-             @"https://media.githubusercontent.com/media/34306/LLM_TFT/main/gguf/tft-qwen3-0.6b-q8_0.gguf",
-             @"https://github.com/34306/LLM_TFT/raw/main/gguf/tft-qwen3-0.6b-q8_0.gguf"];
+    return gModelURLs ?: @[@"https://github.com/iOSVNNews/TFTCoach/releases/download/model/tft-qwen3-0.6b-q8_0.gguf",
+                           @"https://media.githubusercontent.com/media/34306/LLM_TFT/main/gguf/tft-qwen3-0.6b-q8_0.gguf"];
 }
 static const long long kModelBytes = 639447008LL;
 
@@ -1072,8 +1073,23 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     _session = [NSURLSession sessionWithConfiguration:cfg delegate:self delegateQueue:NSOperationQueue.mainQueue];
     _urlIndex = 0;
     _lastDownloadError = nil;
-    [[_session downloadTaskWithURL:[NSURL URLWithString:ModelURLs()[0]]] resume];
     [UIApplication sharedApplication].idleTimerDisabled = YES;
+    // Hỏi GitHub file .gguf nào đang có trong Release "model" (tên file nào cũng được).
+    NSURL *api = [NSURL URLWithString:@"https://api.github.com/repos/iOSVNNews/TFTCoach/releases/tags/model"];
+    [[NSURLSession.sharedSession dataTaskWithURL:api completionHandler:^(NSData *data, NSURLResponse *resp, NSError *error) {
+        NSMutableArray *urls = [NSMutableArray array];
+        id json = data ? [NSJSONSerialization JSONObjectWithData:data options:0 error:nil] : nil;
+        if ([json isKindOfClass:NSDictionary.class])
+            for (NSDictionary *a in json[@"assets"])
+                if ([a isKindOfClass:NSDictionary.class] && [[a[@"name"] lowercaseString] hasSuffix:@".gguf"] && a[@"browser_download_url"])
+                    [urls addObject:a[@"browser_download_url"]];
+        gModelURLs = nil;
+        for (NSString *u in ModelURLs()) if (![urls containsObject:u]) [urls addObject:u];
+        gModelURLs = urls;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            [[self->_session downloadTaskWithURL:[NSURL URLWithString:ModelURLs()[0]]] resume];
+        });
+    }] resume];
 }
 
 // Thêm model thủ công: chọn file .gguf trong app Tệp (iCloud, Trên iPhone, Google Drive…).
