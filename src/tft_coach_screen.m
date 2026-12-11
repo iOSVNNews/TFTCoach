@@ -468,7 +468,7 @@ NSArray<NSString *> *TFTMetaAdvice(TFTMetaComp *comp, TFTCompGuide *guide, NSInt
 @implementation TFTHUDModel
 @end
 
-static void DrawText(NSString *s, CGRect r, UIFont *f, UIColor *c, NSTextAlignment align, NSInteger lines) {
+__attribute__((unused)) static void DrawText(NSString *s, CGRect r, UIFont *f, UIColor *c, NSTextAlignment align, NSInteger lines) {
     if (!s.length) return;
     NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new];
     ps.alignment = align;
@@ -496,14 +496,12 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     CGFloat p = MAX(8, w * 0.03);
     CGFloat fs = MAX(10, MIN(h / 14.5, w / 24));
     UIFont *chipF = TFTRoundedFont(fs * 1.02, UIFontWeightBold);
-    UIFont *big = TFTRoundedFont(fs * 1.05, UIFontWeightBold);
-    UIFont *med = TFTRoundedFont(fs * 0.9, UIFontWeightSemibold);
     UIColor *goldC = [UIColor colorWithRed:0.98 green:0.82 blue:0.36 alpha:1];
     UIColor *cyan = [UIColor colorWithRed:0.55 green:0.85 blue:1.0 alpha:1];
     UIColor *chipBg = [UIColor colorWithWhite:1 alpha:0.09];
 
     // Hàng 1: chip ván thật
-    CGFloat y = p * 0.8;
+    __block CGFloat y = p * 0.8;
     CGFloat chipH = ceil(fs * 1.55);
     CGFloat x = p, gap = fs * 0.4;
     if (m.live) {
@@ -539,29 +537,64 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
     }
     y += chipH + fs * 0.45;
 
-    // Hàng 2: việc cần làm ngay
-    CGFloat lineH = ceil(fs * 1.32);
-    if (m.alert.length) {
-        DrawText(m.alert, CGRectMake(p, y, w - 2 * p, lineH), big, m.alertColor ?: UIColor.whiteColor, NSTextAlignmentLeft, 1);
-        y += lineH + fs * 0.2;
+    // Phần chữ: hiện ĐỦ 100% (tự xuống dòng, tự thu nhỏ chữ cho vừa). Bàn cờ chỉ hiện khi còn chỗ.
+    CGFloat textW = w - 2 * p;
+    NSMutableArray<NSArray *> *blocks = [NSMutableArray array];   // [chữ, hệ số cỡ, đậm?, màu]
+    if (m.alert.length) [blocks addObject:@[m.alert, @1.0, @YES, m.alertColor ?: UIColor.whiteColor]];
+    for (NSString *ln in [m.metaLine componentsSeparatedByString:@"\n"])
+        if (ln.length) [blocks addObject:@[ln, @0.86, @NO, [UIColor colorWithRed:0.98 green:0.86 blue:0.52 alpha:1]]];
+    if (m.decision.length) [blocks addObject:@[m.decision, @0.86, @NO, cyan]];
+    NSMutableArray<NSArray *> *foot = [NSMutableArray array];
+    for (NSString *ln in [m.footer componentsSeparatedByString:@"\n"])
+        if (ln.length) [foot addObject:@[ln, @0.72, @NO, [UIColor colorWithRed:0.68 green:0.74 blue:0.84 alpha:1]]];
+
+    CGFloat (^heightOf)(NSArray<NSArray *> *, CGFloat) = ^CGFloat(NSArray<NSArray *> *bs, CGFloat sc) {
+        CGFloat t = 0;
+        for (NSArray *b in bs) {
+            UIFont *f = TFTRoundedFont(fs * sc * [b[1] doubleValue], [b[2] boolValue] ? UIFontWeightBold : UIFontWeightSemibold);
+            NSAttributedString *a = TFTRichText(b[0], f, b[3]);
+            t += ceil([a boundingRectWithSize:CGSizeMake(textW, CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin context:nil].size.height) + fs * sc * 0.28;
+        }
+        return t;
+    };
+    CGFloat availAll = h - y - p * 0.6;
+    CGFloat minBoard = h * 0.28;
+    CGFloat sc = 1.0, need = 0;
+    BOOL showBoard = YES;
+    for (int i = 0; i < 12; i++) {
+        need = heightOf(blocks, sc) + heightOf(foot, sc);
+        if (need + (showBoard ? minBoard : 0) <= availAll) break;
+        if (sc > 0.72) sc *= 0.94;             // thu nhỏ chữ trước
+        else if (showBoard) { showBoard = NO; sc = 1.0; }   // vẫn không vừa → bỏ bàn cờ, chữ to lại
+        else sc *= 0.94;
     }
 
-    UIFont *small = TFTRoundedFont(fs * 0.74, UIFontWeightSemibold);
-    CGFloat footerH = m.footer.length ? ceil(fs * 1.9) : 0;   // tối đa 2 dòng: lãi vàng + thành tích
-    CGFloat decisionH = m.decision.length ? lineH * 2 : 0;
-    CGFloat metaH = m.metaLine.length ? lineH : 0;
-    CGFloat avail = h - y - decisionH - metaH - footerH - p * 0.7;
-    if (avail > 30) {
-        TFTDrawHexBoard(m.units ?: @[], CGRectMake(p, y, w - 2 * p, avail));
-        y += avail + 2;
+    void (^drawBlocks)(NSArray<NSArray *> *) = ^(NSArray<NSArray *> *bs) {
+        for (NSArray *b in bs) {
+            UIFont *f = TFTRoundedFont(fs * sc * [b[1] doubleValue], [b[2] boolValue] ? UIFontWeightBold : UIFontWeightSemibold);
+            NSMutableAttributedString *a = [TFTRichText(b[0], f, b[3]) mutableCopy];
+            NSMutableParagraphStyle *ps = [NSMutableParagraphStyle new];
+            ps.lineBreakMode = NSLineBreakByWordWrapping;
+            ps.lineSpacing = 1;
+            [a addAttribute:NSParagraphStyleAttributeName value:ps range:NSMakeRange(0, a.length)];
+            CGFloat bh = ceil([a boundingRectWithSize:CGSizeMake(textW, CGFLOAT_MAX) options:NSStringDrawingUsesLineFragmentOrigin context:nil].size.height);
+            [a drawWithRect:CGRectMake(p, y, textW, bh) options:NSStringDrawingUsesLineFragmentOrigin context:nil];
+            y += bh + fs * sc * 0.28;
+        }
+    };
+    drawBlocks(blocks);
+    CGFloat footH = heightOf(foot, sc);
+    if (showBoard) {
+        CGFloat boardH = h - y - footH - p * 0.6;
+        if (boardH > 30) {
+            // đường kẻ mảnh tách phần chữ và bàn cờ
+            [[UIColor colorWithWhite:1 alpha:0.06] setFill];
+            UIRectFill(CGRectMake(p, y - fs * 0.12, textW, 1));
+            TFTDrawHexBoard(m.units ?: @[], CGRectMake(p, y + fs * 0.1, textW, boardH - fs * 0.1));
+        }
     }
-    if (m.metaLine.length) {
-        DrawText(m.metaLine, CGRectMake(p, y, w - 2 * p, lineH), med, [UIColor colorWithRed:0.98 green:0.86 blue:0.5 alpha:1], NSTextAlignmentLeft, 1);
-        y += lineH;
-    }
-    if (m.decision.length) DrawText(m.decision, CGRectMake(p, y, w - 2 * p, decisionH), med, cyan, NSTextAlignmentLeft, 2);
-    if (m.footer.length) DrawText(m.footer, CGRectMake(p, h - footerH - p * 0.45, w - 2 * p, footerH), small,
-                                  [UIColor colorWithRed:0.66 green:0.72 blue:0.82 alpha:1], NSTextAlignmentLeft, 2);
+    y = h - footH - p * 0.45;
+    drawBlocks(foot);
 }
 
 @interface TFTHUDCanvas : UIView

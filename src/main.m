@@ -312,6 +312,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     NSArray<NSDictionary *> *_augOffer;       // thẻ lõi đang được đưa ra (đã xếp hạng)
     CFAbsoluteTime _augOfferAt;
     CFAbsoluteTime _lastHUDRefresh;
+    NSInteger _shopMiss;
     BOOL _autoAI;
     BOOL _autoAIRunning;
     UIButton *_autoAIButton;
@@ -1396,9 +1397,11 @@ static bool OnPiece(const char *utf8, void *user) {
     [NSUserDefaults.standardUserDefaults setObject:@{@"w": @(_gameWins), @"l": @(_gameLosses), @"r": _lastResultRound ?: @"", @"p": @(_placementSaved), @"s": @(_streak)} forKey:@"gameWL"];
     if ([self inMatch]) [self readLobbyList:st[@"list"] mid:st[@"mid"] round:r];
     NSArray *shop = [self inMatch] ? [self matchShop:st[@"bottom"]] : @[];
-    if (shop.count >= 2 && ![shop isEqualToArray:_liveShop]) {
-        _liveShop = shop;
-        [_statePanel applyScreenShop:shop];
+    if (shop.count >= 2) {
+        _shopMiss = 0;
+        if (![shop isEqualToArray:_liveShop]) { _liveShop = shop; [_statePanel applyScreenShop:shop]; }
+    } else if (_liveShop && ++_shopMiss >= 4) {
+        _liveShop = nil;   // shop đã đóng
     }
     BOOL nowIn = [self inMatch];
     [_statePanel setLiveActive:nowIn];
@@ -1478,7 +1481,23 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
     [hits sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) { return [a[1] compare:b[1]]; }];
     NSMutableArray *names = [NSMutableArray array];
     for (NSArray *h in hits) if (names.count < 5) [names addObject:h[0]];
-    return names;
+    if (names.count >= 2) return names;
+    // Không khớp bảng tên (mùa / chế độ mới): lấy dòng tên ở đáy mỗi thẻ shop (dưới dòng tộc/hệ).
+    NSMutableArray *raw = [NSMutableArray array];
+    NSCharacterSet *digits = NSCharacterSet.decimalDigitCharacterSet;
+    for (NSArray *e in bottom) {
+        if (![e isKindOfClass:NSArray.class] || e.count < 3) continue;
+        double y = [e[2] doubleValue];
+        if (y < 0.60 || y > 0.705) continue;
+        NSString *t = [[e[0] componentsSeparatedByCharactersInSet:digits] componentsJoinedByString:@""];
+        t = [t stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@" @©®•·-_.,:;|"]];
+        if (FoldName(t).length < 3) continue;
+        [raw addObject:@[t, e[1]]];
+    }
+    [raw sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) { return [a[1] compare:b[1]]; }];
+    NSMutableArray *rn = [NSMutableArray array];
+    for (NSArray *r in raw) if (rn.count < 5) [rn addObject:r[0]];
+    return rn.count >= 2 ? rn : names;
 }
 
 // Danh sách người chơi bên phải: tên ở trên, máu ngay dưới. Trả về theo thứ tự trên → dưới.
@@ -1642,9 +1661,18 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
         else if (gold >= 50 && [metaCarries containsObject:f]) [deny addObject:n];
     }
     NSMutableArray *parts = [NSMutableArray array];
-    if (buy.count) [parts addObject:[NSString stringWithFormat:TFTL(@"🛒 Mua: %@", @"🛒 Buy: %@"), [buy componentsJoinedByString:@", "]]];
-    if (deny.count) [parts addObject:[NSString stringWithFormat:TFTL(@"🛡 Giữ chặn đối thủ: %@", @"🛡 Hold to deny: %@"), [deny componentsJoinedByString:@", "]]];
-    if (!parts.count) [parts addObject:TFTL(@"🛒 Shop không có tướng của đội", @"🛒 No comp units in shop")];
+    if (buy.count) [parts addObject:[NSString stringWithFormat:TFTL(@"🛒 Mua %@", @"🛒 Buy %@"), [buy componentsJoinedByString:@", "]]];
+    else [parts addObject:[NSString stringWithFormat:TFTL(@"🛒 Shop (%@) không có tướng của đội", @"🛒 Shop (%@) has no comp units"), [_liveShop componentsJoinedByString:@", "]]];
+    if (deny.count) [parts addObject:[NSString stringWithFormat:TFTL(@"🛡 giữ chặn %@", @"🛡 hold to deny %@"), [deny componentsJoinedByString:@", "]]];
+    // Giữ vàng / roll / lên cấp theo bộ tư vấn kinh tế.
+    NSString *econ = nil;
+    switch (_lastAdvice.action) {
+        case TFT_ECON_ROLL_ALLIN: econ = TFTL(@"🔄 Roll mạnh tìm tướng chủ lực", @"🔄 Roll down for your carries"); break;
+        case TFT_ECON_ROLL_SLOW: econ = [NSString stringWithFormat:TFTL(@"🔄 Roll chậm, giữ trên %ld vàng", @"🔄 Slow roll above %ld gold"), (long)MIN(50, (gold / 10) * 10)]; break;
+        case TFT_ECON_LEVEL: econ = TFTL(@"⬆️ Mua XP lên cấp", @"⬆️ Buy XP"); break;
+        default: econ = buy.count ? TFTL(@"rồi giữ vàng lấy lãi", @"then save for interest") : TFTL(@"💰 Giữ vàng, không roll", @"💰 Save gold, don't roll"); break;
+    }
+    [parts addObject:econ];
     return [parts componentsJoinedByString:@" · "];
 }
 
@@ -1826,15 +1854,15 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
     m.alive = _players.count;
     m.hp = [self myHP];
     NSString *opp = [self nextOpponentLine];
-    if (opp) m.footer = m.footer.length ? [NSString stringWithFormat:@"%@ · %@", opp, m.footer] : opp;
+    if (opp) m.footer = m.footer.length ? [NSString stringWithFormat:@"%@\n%@", opp, m.footer] : opp;
     NSString *inc = [self incomeLine];
     NSString *shopLine = [self shopAdviceLine];
     if (shopLine) [shortAdv insertObject:shopLine atIndex:0];
-    if (inc) m.footer = m.footer.length ? [NSString stringWithFormat:@"%@ · %@", inc, m.footer] : inc;
+    if (inc) m.footer = m.footer.length ? [NSString stringWithFormat:@"%@\n%@", inc, m.footer] : inc;
     if (!_selectedComp) m.alert = TFTL(@"Chưa chọn đội — mở app chọn đội meta", @"No comp yet — open the app to pick one");
     // Chỉ giữ 1 mốc kế tiếp + 1 gợi ý mua/bán cho đỡ rối.
-    if (shortAdv.count > 2) [shortAdv removeObjectsInRange:NSMakeRange(2, shortAdv.count - 2)];
-    m.metaLine = [shortAdv componentsJoinedByString:@" · "];
+    if (shortAdv.count > 3) [shortAdv removeObjectsInRange:NSMakeRange(3, shortAdv.count - 3)];
+    m.metaLine = [shortAdv componentsJoinedByString:@"\n"];   // mỗi gợi ý 1 dòng, hiện đủ chữ
     return m;
 }
 
