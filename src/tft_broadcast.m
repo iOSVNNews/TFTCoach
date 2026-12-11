@@ -32,7 +32,7 @@ static const uint16_t kTFTLinkPort = 47823;
     CFAbsoluteTime _roundSeenAt;            // lần cuối thấy chữ vòng đấu
     NSString *_phase, *_candPhase;          // lobby / queue / found / loading / match
     int _phaseHits;
-    BOOL _rotated, _rotateLeft;
+    BOOL _rotated, _rotateLeft, _sawLandscape;
     NSArray *_lastShop;
     NSInteger _placement;                   // hạng cuối trận (0 = chưa có)
 }
@@ -123,12 +123,15 @@ static NSInteger NumberIn(NSString *s) {
     img = [img imageByApplyingTransform:CGAffineTransformMakeTranslation(-img.extent.origin.x, -img.extent.origin.y)];
     // Game chơi ngang. Nếu iOS gửi khung dọc thì thử xoay 2 chiều, nhớ chiều nào đọc ra chữ.
     if (img.extent.size.height > img.extent.size.width) {
+        // Đã từng thấy khung ngang (TFT) mà giờ khung dọc → đang ở app khác: giữ nguyên số cũ, không đọc.
+        if (_sawLandscape) { [self send:[self stateMessageChanged:NO seen:@[]]]; return; }
         CGImagePropertyOrientation tryO = _rotateLeft ? kCGImagePropertyOrientationLeft : kCGImagePropertyOrientationRight;
         img = [[raw imageByApplyingCGOrientation:tryO] imageByApplyingTransform:CGAffineTransformIdentity];
         img = [img imageByApplyingTransform:CGAffineTransformMakeTranslation(-img.extent.origin.x, -img.extent.origin.y)];
         _rotated = YES;
     } else {
         _rotated = NO;
+        _sawLandscape = YES;
     }
 
     // Vị trí theo giao diện TFT mobile bản VN (màn hình ngang):
@@ -261,6 +264,13 @@ static NSInteger NumberIn(NSString *s) {
         _round = nil; _candRound = nil; _roundHits = 0;
         if ([_phase isEqualToString:@"loading"] || [_phase isEqualToString:@"found"]) { _gold = _level = -1; _placement = 0; _result = nil; _resultRound = nil; }
     }
+    [self send:[self stateMessageChanged:changed seen:seen]];
+}
+
+
+// Gói trạng thái đang giữ để gửi cho app (cả khi đang ở app khác: số cũ vẫn được giữ và gửi lại).
+- (NSDictionary *)stateMessageChanged:(BOOL)changed seen:(NSArray *)seen {
+    NSArray *bottomTexts = _lastShop ?: @[];
     NSMutableDictionary *msg = [NSMutableDictionary dictionaryWithDictionary:@{@"live": @YES, @"seen": [seen subarrayWithRange:NSMakeRange(0, MIN(seen.count, 14))]}];
     if (_phase) msg[@"phase"] = _phase;
     if (_round) msg[@"round"] = _round;
@@ -270,7 +280,7 @@ static NSInteger NumberIn(NSString *s) {
     if (_placement > 0) msg[@"placement"] = @(_placement);
     msg[@"bottom"] = bottomTexts;
     msg[@"changed"] = @(changed);
-    [self send:msg];
+    return msg;
 }
 
 - (void)send:(NSDictionary *)msg {
