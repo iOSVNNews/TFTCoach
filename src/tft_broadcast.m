@@ -33,6 +33,9 @@ static const uint16_t kTFTLinkPort = 47823;
     NSString *_phase, *_candPhase;          // lobby / queue / found / loading / match
     int _phaseHits;
     BOOL _rotated, _rotateLeft, _sawLandscape;
+    BOOL _flip;                 // hình bị ngược 180° → lật lại
+    int _miss;                  // số khung liên tiếp không đọc được gì trong trận
+    NSArray *_listTexts, *_midTexts;
     NSArray *_lastShop;
     NSInteger _placement;                   // hạng cuối trận (0 = chưa có)
 }
@@ -132,6 +135,10 @@ static NSInteger NumberIn(NSString *s) {
         _rotated = NO;
         _sawLandscape = YES;
     }
+    if (_flip) {
+        img = [img imageByApplyingCGOrientation:kCGImagePropertyOrientationDown];
+        img = [img imageByApplyingTransform:CGAffineTransformMakeTranslation(-img.extent.origin.x, -img.extent.origin.y)];
+    }
 
     // Vị trí theo giao diện TFT mobile bản VN (màn hình ngang):
     CGRect roundROI = CGRectMake(0.30, 0.90, 0.42, 0.10);   // "1-3" giữa mép trên
@@ -143,7 +150,24 @@ static NSInteger NumberIn(NSString *s) {
     @autoreleasepool { levelObs = OCR(img, ctx, levelROI, 900); }
     @autoreleasepool { goldObs  = OCR(img, ctx, goldROI, 900); }
     @autoreleasepool { shopObs  = OCR(img, ctx, shopROI, 1600); }
-    @autoreleasepool { midObs   = OCR(img, ctx, CGRectMake(0.2, 0.25, 0.6, 0.45), 1200); }
+    CGRect midROI  = CGRectMake(0.06, 0.18, 0.88, 0.64);    // giữa: tên người chơi, thẻ lõi, Thắng/Thua
+    CGRect listROI = CGRectMake(0.80, 0.22, 0.20, 0.72);    // danh sách người chơi + máu bên phải
+    NSArray *listObs;
+    @autoreleasepool { midObs   = OCR(img, ctx, midROI, 1500); }
+    @autoreleasepool { listObs  = OCR(img, ctx, listROI, 700); }
+    NSMutableArray *lt = [NSMutableArray array], *mt = [NSMutableArray array];
+    for (VNRecognizedTextObservation *ob in listObs) {
+        VNRecognizedText *t = [ob topCandidates:1].firstObject;
+        if (!t) continue;
+        CGPoint c = Center(ob, listROI);
+        [lt addObject:@[t.string, @(c.x), @(c.y)]];
+    }
+    for (VNRecognizedTextObservation *ob in midObs) {
+        VNRecognizedText *t = [ob topCandidates:1].firstObject;
+        if (!t || t.string.length < 2) continue;
+        CGPoint c = Center(ob, midROI);
+        if (mt.count < 40) [mt addObject:@[t.string, @(c.x), @(c.y)]];
+    }
     _frame++;
     if (_rotated && roundObs.count + levelObs.count + goldObs.count == 0 && (_frame % 3 == 0)) _rotateLeft = !_rotateLeft;   // sai chiều → đổi
 
@@ -206,7 +230,18 @@ static NSInteger NumberIn(NSString *s) {
     (void)mid;
 
     // Vàng, cấp, shop chỉ có nghĩa khi đang trong trận (vừa thấy chữ vòng đấu).
-    BOOL inGame = round != nil || (CFAbsoluteTimeGetCurrent() - _roundSeenAt < 20 && _roundSeenAt > 0);
+    // Dấu hiệu chắc chắn đang trong trận: chữ vòng, hoặc nút "Mua XP" / "Đổi lại" (chỉ có trong trận).
+    BOOL marker = NO;
+    for (VNRecognizedTextObservation *ob in [levelObs arrayByAddingObjectsFromArray:goldObs]) {
+        NSString *f = Fold([ob topCandidates:1].firstObject.string ?: @"");
+        if ([f containsString:@"mua xp"] || [f containsString:@"buy xp"] || [f containsString:@"doi lai"] || [f containsString:@"reroll"] || [f containsString:@"refresh"]) marker = YES;
+    }
+    if (marker && !round) _roundSeenAt = CFAbsoluteTimeGetCurrent();
+    BOOL inGame = round != nil || marker || (CFAbsoluteTimeGetCurrent() - _roundSeenAt < 20 && _roundSeenAt > 0);
+    // Không đọc được gì ở các ô quen thuộc nhiều khung liền → có thể hình bị ngược, thử lật.
+    if (!round && !marker && gold < 0) { if (++_miss >= 6) { _flip = !_flip; _miss = 0; } } else _miss = 0;
+    _listTexts = inGame ? lt : @[];
+    _midTexts = inGame ? mt : @[];
     if (!inGame) { gold = -1; level = -1; [bottomTexts removeAllObjects]; _lastShop = @[]; }
     // Chỉ chấp nhận khi đọc giống nhau 2 lần liên tiếp để tránh nhiễu.
     BOOL changed = NO;
@@ -251,11 +286,10 @@ static NSInteger NumberIn(NSString *s) {
     for (NSString *x in seen) { [all appendString:@" "]; [all appendString:Fold(x)]; }
     NSString *ph = nil;
     BOOL (^has)(NSArray *) = ^BOOL(NSArray *keys) { for (NSString *k in keys) if ([all containsString:k]) return YES; return NO; };
-    NSRegularExpression *pctRe = [NSRegularExpression regularExpressionWithPattern:@"\\b\\d{1,3}\\s?%" options:0 error:nil];
-    if (now - _roundSeenAt < 20) ph = @"match";   // màn đi chợ / chọn lõi có thể che chữ vòng một lúc
+    if (now - _roundSeenAt < 20 && _roundSeenAt > 0) ph = @"match";   // màn đi chợ / chọn lõi có thể che chữ vòng một lúc
     else if (has(@[@"chap nhan", @"accept", @"tu choi", @"decline", @"da tim thay", @"match found"])) ph = @"found";
     else if (has(@[@"dang tim", @"finding match", @"in queue", @"huy tim", @"thoi gian cho", @"estimated"])) ph = @"queue";
-    else if (has(@[@"dang tai", @"loading", @"ket noi", @"connecting"]) || [pctRe numberOfMatchesInString:all options:0 range:NSMakeRange(0, all.length)] >= 2) ph = @"loading";
+    else if (has(@[@"dang tai", @"loading", @"dang ket noi", @"connecting"])) ph = @"loading";
     else if (has(@[@"tim tran", @"find match", @"xep hang", @"ranked", @"sanh cho", @"lobby", @"moi ban", @"invite", @"che do", @"game mode"])) ph = @"lobby";
     if (ph) {
         if ([ph isEqualToString:_candPhase]) { if (++_phaseHits >= 2 && ![ph isEqualToString:_phase]) { _phase = ph; changed = YES; } }
@@ -282,6 +316,8 @@ static NSInteger NumberIn(NSString *s) {
     if (_result && _resultRound) { msg[@"result"] = _result; msg[@"resultRound"] = _resultRound; }
     if (_placement > 0) msg[@"placement"] = @(_placement);
     msg[@"bottom"] = bottomTexts;
+    msg[@"list"] = _listTexts ?: @[];
+    msg[@"mid"] = _midTexts ?: @[];
     msg[@"changed"] = @(changed);
     return msg;
 }

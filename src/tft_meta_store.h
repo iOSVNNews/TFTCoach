@@ -99,6 +99,8 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 - (TFTCompGuide *)fallbackGuideForComp:(TFTMetaComp *)comp;
 // Mọi tướng của mùa (từ bảng tra MetaTFT): @[@{name, key, cost, image}] — dùng để dò tên trong shop.
 - (NSArray<NSDictionary *> *)allChampions;
+// Mọi lõi: @[@{name, key, rarity, tier}] (tier = hạng S/A/B… từ MetaTFT nếu có) — dùng để đọc thẻ lõi khi chọn.
+- (NSArray<NSDictionary *> *)allAugments;
 @end
 
 NS_ASSUME_NONNULL_END

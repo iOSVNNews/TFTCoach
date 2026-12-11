@@ -522,6 +522,13 @@ static void DrawHUD(TFTHUDModel *m, CGRect bounds, BOOL pip) {
         x += DrawChip(goldT, x, y, chipH, chipF, goldC, [goldC colorWithAlphaComponent:0.16]) + gap;
         NSString *lvT = m.level > 0 ? [NSString stringWithFormat:@"Lv%ld", (long)m.level] : @"Lv?";
         x += DrawChip(lvT, x, y, chipH, chipF, cyan, [cyan colorWithAlphaComponent:0.16]) + gap;
+        if (m.place > 0) {
+            UIColor *pc = m.place <= 4 ? [UIColor colorWithRed:0.38 green:0.88 blue:0.56 alpha:1] : [UIColor colorWithRed:1.0 green:0.5 blue:0.45 alpha:1];
+            NSString *pt = m.hp >= 0 ? [NSString stringWithFormat:TFTL(@"Top %ld · %ld máu", @"#%ld · %ld HP"), (long)m.place, (long)m.hp]
+                                     : [NSString stringWithFormat:@"Top %ld", (long)m.place];
+            CGFloat pw = ceil([pt sizeWithAttributes:@{NSFontAttributeName: chipF}].width) + chipH * 0.76;
+            if (x + pw <= w - p) x += DrawChip(pt, x, y, chipH, chipF, pc, [pc colorWithAlphaComponent:0.16]) + gap;
+        }
     }
     if (m.previewLevel > 0) {
         NSInteger pv = m.previewLevel;

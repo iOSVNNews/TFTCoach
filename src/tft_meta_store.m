@@ -964,6 +964,23 @@ static BOOL HasTankItem(TFTMetaUnit *u) {
     return NO;
 }
 
+- (NSArray<NSDictionary *> *)allAugments {
+    NSMutableDictionary *tierOf = [NSMutableDictionary dictionary];
+    for (id tierObj in _augGlobal) {
+        NSString *label = Str(Dict(tierObj)[@"label"]);
+        for (id x in Arr(Dict(tierObj)[@"content"])) tierOf[Str(Dict(x)[@"id"])] = label;
+    }
+    NSMutableArray *out = [NSMutableArray array];
+    for (id x in Arr(_lookup[@"augments"])) {
+        NSDictionary *a = Dict(x);
+        NSString *name = Str(a[@"name"]), *api = Str(a[@"apiName"]);
+        if (name.length < 3) continue;
+        [out addObject:@{@"name": name, @"key": [api hasPrefix:@"DA_"] ? [api substringFromIndex:3] : api,
+                         @"rarity": Str(a[@"rarity"]), @"tier": tierOf[api] ?: @""}];
+    }
+    return out;
+}
+
 - (NSArray<NSDictionary *> *)allChampions {
     NSMutableArray *out = [NSMutableArray array];
     for (id x in Arr(_lookup[@"units"])) {

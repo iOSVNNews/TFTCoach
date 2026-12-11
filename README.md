@@ -41,6 +41,8 @@
 | 📡 | **Live đọc màn hình** | Bấm **Bắt đầu Live**, chọn *TFT Coach Live*. App đọc chữ trên màn hình game (vòng, vàng, cấp) bằng OCR của iOS và tự cập nhật HUD. Không sửa game, không đọc bộ nhớ game. |
 | 🛒 | **Đọc shop qua Live** | Đọc tên 5 tướng trong shop: báo **Mua** tướng của đội, **Giữ chặn** carry của đội meta mạnh khác khi dư vàng (≥ 50). |
 | 💰 | **Lãi vàng thời gian thực** | Lãi hiện tại, vàng dự kiến vòng sau (5 cơ bản + lãi + chuỗi thắng/thua), còn thiếu bao nhiêu tới mốc lãi kế tiếp. |
+| 🥇 | **Hạng & đối thủ** | Đọc danh sách người chơi bên phải: bạn đang **Top mấy**, còn bao nhiêu máu, và **đoán sẽ gặp top mấy** ở vòng sau kèm % (ước tính theo luật không gặp lại đối thủ vừa đấu). |
+| ✨ | **Chọn thẻ lõi** | Lúc chọn lõi, Live đọc tên 3 thẻ và khuyên chọn thẻ hợp đội đang theo, nếu không có thì theo bậc S/A/B của MetaTFT. |
 | 🏆 | **Thành tích thật** | Live tự ghi thắng/thua từng vòng và hạng cuối trận. HUD hiện tỉ lệ thắng ván này, hạng trung bình, % Top 4, số lần Top 1. |
 | 🎠 | **Vòng đi chợ** | Tới vòng 2-4, 3-4, 4-4… HUD chuyển sang chế độ đi chợ: đồ nên lấy theo thứ tự, tướng nên bắt; AI trả lời riêng cho lượt chọn. |
 | 🎮 | **Ván của bạn** | Nhập nhanh vòng, cấp, vàng, máu bằng nút ± và chạm ảnh tướng để đánh dấu Trên sàn / Hàng chờ / Shop (giữ lâu để đổi sao). Lời khuyên, HUD và AI cập nhật ngay. |
