@@ -322,6 +322,8 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     NSArray<NSDictionary *> *_augOffer;       // thẻ lõi đang được đưa ra (đã xếp hạng)
     CFAbsoluteTime _augOfferAt;
     CFAbsoluteTime _lastHUDRefresh;
+    NSArray<NSDictionary *> *_itemOffer;      // màn "Chọn Một" trang bị (đã xếp hạng)
+    CFAbsoluteTime _itemOfferAt;
     NSInteger _shopMiss;
     NSInteger _xpCur, _xpNeed;
     NSString *_hudKey;
@@ -1643,6 +1645,7 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
         }
     }
     [self readAugmentOffer:midArr];
+    [self readItemOffer:midArr];
     // Máu của bạn → bảng Ván của bạn.
     NSInteger myHP = [self myHP];
     if (myHP >= 0 && myHP != _statePanel.hp) { _statePanel.hp = myHP; [_statePanel save]; }
@@ -1679,6 +1682,58 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
             [rs componentsJoinedByString:@" · "], 100.0 / ranks.count];
 }
 
+// Màn "Chọn Một" trang bị (Tạo Tác, Ánh Sáng, rương đồ, đồ thường): dò tên, xếp hạng theo đội đang theo.
+- (void)readItemOffer:(NSArray *)midArr {
+    NSDictionary *cat = [TFTMetaStore.shared itemCatalog];
+    if (!cat.count) return;
+    NSMutableDictionary<NSString *, NSArray *> *byName = [NSMutableDictionary dictionary];   // tên gọn → [item, nhóm]
+    for (NSString *group in cat) for (TFTMetaItem *it in cat[group]) byName[FoldName(it.name)] = @[it, group];
+    NSMutableArray *found = [NSMutableArray array];
+    NSMutableSet *used = [NSMutableSet set];
+    for (NSArray *e in midArr) {
+        if (![e isKindOfClass:NSArray.class] || e.count < 3) continue;
+        NSString *t = FoldName(e[0]);
+        if (t.length < 4) continue;
+        NSArray *hit = byName[t];
+        if (!hit) for (NSString *k in byName) if (k.length >= 6 && EditDistance(t, k) <= 1) { hit = byName[k]; break; }
+        if (!hit || [used containsObject:[hit[0] name]]) continue;
+        [used addObject:[hit[0] name]];
+        [found addObject:@{@"item": hit[0], @"group": hit[1], @"x": e[1]}];
+    }
+    if (found.count < 2) return;
+    double minX = 1, maxX = 0;
+    for (NSDictionary *f in found) { minX = MIN(minX, [f[@"x"] doubleValue]); maxX = MAX(maxX, [f[@"x"] doubleValue]); }
+    if (maxX - minX < 0.15) return;   // các lựa chọn trải ngang màn hình
+    // Đồ của đội: đồ đang có trong đội meta (carry trước) + đồ gợi ý lolchess cho carry.
+    NSMutableDictionary<NSString *, NSString *> *want = [NSMutableDictionary dictionary];   // tên gọn → cho ai
+    for (TFTMetaUnit *u in _selectedComp.units) for (TFTMetaItem *it in u.items) if (!want[FoldName(it.name)]) want[FoldName(it.name)] = u.name;
+    for (TFTMetaUnit *u in _selectedComp.units) {
+        for (NSString *k in [TFTMetaStore.shared recommendedItemKeysForChampionName:u.name]) {
+            NSString *bare = [k hasPrefix:@"DA_"] ? [k substringFromIndex:3] : k;
+            for (NSString *g in cat) for (TFTMetaItem *it in cat[g]) {
+                NSString *ik = [it.key hasPrefix:@"DA_"] ? [it.key substringFromIndex:3] : it.key;
+                if ([ik caseInsensitiveCompare:bare] == NSOrderedSame && !want[FoldName(it.name)]) want[FoldName(it.name)] = u.name;
+            }
+        }
+    }
+    NSString *carry = _selectedComp.carryName;
+    NSMutableArray *ranked = [NSMutableArray array];
+    for (NSDictionary *f in found) {
+        TFTMetaItem *it = f[@"item"];
+        NSString *who = want[FoldName(it.name)];
+        NSInteger score = who ? ([who isEqualToString:carry] ? 100 : 90) : 0;
+        if (!score) score = [f[@"group"] isEqualToString:@"radiant"] ? 60 : [f[@"group"] isEqualToString:@"artifact"] ? 50 : [f[@"group"] isEqualToString:@"normal"] ? 40 : 30;
+        NSString *why = who ? [NSString stringWithFormat:TFTL(@"cho %@", @"for %@"), who]
+                            : ([f[@"group"] isEqualToString:@"emblem"] ? TFTL(@"Ấn — chỉ lấy nếu hợp tộc đội", @"emblem — only if it fits") :
+                               carry.length ? [NSString stringWithFormat:TFTL(@"đưa %@", @"give to %@"), carry] : @"");
+        [ranked addObject:@{@"name": it.name, @"score": @(score), @"why": why}];
+    }
+    [ranked sortUsingComparator:^NSComparisonResult(NSDictionary *x, NSDictionary *y) { return [y[@"score"] compare:x[@"score"]]; }];
+    _itemOffer = ranked;
+    _itemOfferAt = CFAbsoluteTimeGetCurrent();
+    _augOffer = nil;   // đang chọn trang bị, không phải chọn lõi
+}
+
 // Thẻ lõi đang chọn: dò tên trong chữ giữa màn hình, xếp hạng theo đội đang theo rồi theo bậc MetaTFT.
 - (void)readAugmentOffer:(NSArray *)midArr {
     NSArray *augs = [TFTMetaStore.shared allAugments];
@@ -1699,6 +1754,7 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
         }
     }
     if (found.count < 2) return;
+    if (_itemOffer.count && CFAbsoluteTimeGetCurrent() - _itemOfferAt < 3) return;   // màn đang là chọn trang bị
     double minX = 1, maxX = 0;
     for (NSDictionary *f in found) { minX = MIN(minX, [f[@"x"] doubleValue]); maxX = MAX(maxX, [f[@"x"] doubleValue]); }
     if (maxX - minX < 0.2) return;   // 3 thẻ trải ngang màn hình, không phải 1 dòng chữ
@@ -1925,13 +1981,22 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
         NSString *u = TFTCarouselUnitsLine(_selectedComp);
         if (u.length) [shortAdv insertObject:[NSString stringWithFormat:TFTL(@"🎯 Tướng nên bắt: %@", @"🎯 Grab: %@"), u] atIndex:0];
     }
-    if (_augOffer.count && CFAbsoluteTimeGetCurrent() - _augOfferAt < 25) {
+    if (_augOffer.count && CFAbsoluteTimeGetCurrent() - _augOfferAt < 15) {
         NSDictionary *best = _augOffer.firstObject;
         m.alert = [NSString stringWithFormat:TFTL(@"✨ Chọn lõi: %@%@", @"✨ Pick: %@%@"), best[@"name"],
                    [best[@"why"] length] ? [NSString stringWithFormat:@" (%@)", best[@"why"]] : @""];
         m.alertColor = [UIColor colorWithRed:0.78 green:0.62 blue:1.0 alpha:1];
         NSMutableArray *rest = [NSMutableArray array];
         for (NSUInteger i = 1; i < _augOffer.count; i++) [rest addObject:_augOffer[i][@"name"]];
+        if (rest.count) [shortAdv insertObject:[NSString stringWithFormat:TFTL(@"Sau đó: %@", @"Then: %@"), [rest componentsJoinedByString:@" › "]] atIndex:0];
+    }
+    if (_itemOffer.count && CFAbsoluteTimeGetCurrent() - _itemOfferAt < 20) {
+        NSDictionary *best = _itemOffer.firstObject;
+        m.alert = [NSString stringWithFormat:TFTL(@"🛡 Chọn trang bị: %@%@", @"🛡 Pick item: %@%@"), best[@"name"],
+                   [best[@"why"] length] ? [NSString stringWithFormat:@" (%@)", best[@"why"]] : @""];
+        m.alertColor = [UIColor colorWithRed:0.98 green:0.72 blue:0.38 alpha:1];
+        NSMutableArray *rest = [NSMutableArray array];
+        for (NSUInteger i = 1; i < _itemOffer.count; i++) [rest addObject:_itemOffer[i][@"name"]];
         if (rest.count) [shortAdv insertObject:[NSString stringWithFormat:TFTL(@"Sau đó: %@", @"Then: %@"), [rest componentsJoinedByString:@" › "]] atIndex:0];
     }
     m.place = [self myPlace];
@@ -1944,7 +2009,7 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
     if (shopLine) [shortAdv insertObject:shopLine atIndex:0];
     if (inc) m.footer = m.footer.length ? [NSString stringWithFormat:@"%@\n%@", inc, m.footer] : inc;
     if (!_selectedComp) m.alert = TFTL(@"Chưa chọn đội — mở app chọn đội meta", @"No comp yet — open the app to pick one");
-    NSUInteger events = (shopLine ? 1 : 0) + ((_augOffer.count && CFAbsoluteTimeGetCurrent() - _augOfferAt < 25) ? 1 : 0);
+    NSUInteger events = (shopLine ? 1 : 0) + ((_augOffer.count && CFAbsoluteTimeGetCurrent() - _augOfferAt < 15) ? 1 : 0);
     NSString *lvl = [self levelUpLine:m.level round:m.round gold:m.gold];
     if (lvl) [shortAdv insertObject:lvl atIndex:MIN(events, shortAdv.count)];
     NSString *pos = [self positioningLine:m.level];
@@ -1962,7 +2027,7 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
     // Giữ ổn định: chỉ đổi lời khuyên khi tình huống đổi (vòng, cấp, mốc 10 vàng, shop, lõi, hạng, câu AI).
     NSString *key = [NSString stringWithFormat:@"%@|%ld|%ld|%@|%d|%ld|%@|%lu|%@",
                      m.round, (long)m.level, (long)(m.gold / 10), [_liveShop componentsJoinedByString:@","],
-                     (_augOffer.count && CFAbsoluteTimeGetCurrent() - _augOfferAt < 25), (long)m.place,
+                     (_augOffer.count && CFAbsoluteTimeGetCurrent() - _augOfferAt < 15) + 2 * (_itemOffer.count && CFAbsoluteTimeGetCurrent() - _itemOfferAt < 20), (long)m.place,
                      _selectedComp.compId, (unsigned long)m.decision.hash, _autoAIRunning ? @"ai" : @""];
     if ([key isEqualToString:_hudKey] && _hudCache) {
         m.alert = _hudCache[@"a"]; m.alertColor = _hudCache[@"c"]; m.metaLine = _hudCache[@"m"]; m.footer = _hudCache[@"f"];
