@@ -323,6 +323,10 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     CFAbsoluteTime _augOfferAt;
     CFAbsoluteTime _lastHUDRefresh;
     NSArray<NSDictionary *> *_itemOffer;      // màn "Chọn Một" trang bị (đã xếp hạng)
+    NSInteger _goldBeforeRound, _lastIncome;  // vàng cuối vòng trước / vàng thực nhận khi sang vòng
+    NSString *_incomeRound, *_lastIncomeRound;
+    BOOL _awaitIncome;
+    CFAbsoluteTime _roundChangedAt;
     CFAbsoluteTime _itemOfferAt;
     NSInteger _shopMiss;
     NSInteger _xpCur, _xpNeed;
@@ -1450,6 +1454,7 @@ static bool OnPiece(const char *utf8, void *user) {
         [_statePanel applyScreenRound:@"1-1" gold:0 level:1];   // xoá số của trận trước
         _gameWins = _gameLosses = 0;
         _streak = 0;
+        _lastIncome = 0; _lastIncomeRound = nil; _awaitIncome = NO;
         _liveShop = nil;
         [_oppHistory removeAllObjects];
         _oppRound = nil;
@@ -1459,6 +1464,21 @@ static bool OnPiece(const char *utf8, void *user) {
         _placementSaved = NO;
         _hudAIText = nil;
         _autoFullAnswer = nil;
+    }
+    // Vàng thực nhận: vàng ngay đầu vòng mới trừ vàng cuối vòng trước.
+    if (r && _lastLiveRound && ![r isEqualToString:_lastLiveRound] && _statePanel.gold >= 0) {
+        _goldBeforeRound = _statePanel.gold;
+        _incomeRound = _lastLiveRound;
+        _awaitIncome = YES;
+        _roundChangedAt = CFAbsoluteTimeGetCurrent();
+    }
+    if (_awaitIncome && g >= 0) {
+        CFAbsoluteTime dt = CFAbsoluteTimeGetCurrent() - _roundChangedAt;
+        if (g != _goldBeforeRound || dt > 6) {
+            NSInteger d = g - _goldBeforeRound;
+            if (d > 0 && d <= 20) { _lastIncome = d; _lastIncomeRound = _incomeRound; }
+            _awaitIncome = NO;
+        } else if (dt > 12) _awaitIncome = NO;
     }
     if (r) _lastLiveRound = r;
     NSString *res = st[@"result"], *resRound = st[@"resultRound"];
@@ -1827,12 +1847,24 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
     NSInteger gold = _parsed.valid ? _parsed.gold : _statePanel.gold;
     NSInteger inc = [self incomeEstimate];
     if (inc < 0) return nil;
-    NSMutableArray *p = [NSMutableArray array];
-    [p addObject:[NSString stringWithFormat:TFTL(@"💰 Lãi %ld · vòng sau ≈ +%ld", @"💰 Interest %ld · next ≈ +%ld"), (long)MIN(5, gold / 10), (long)inc]];
-    if (_streak >= 2) [p addObject:[NSString stringWithFormat:TFTL(@"chuỗi thắng %ld", @"win streak %ld"), (long)_streak]];
-    else if (_streak <= -2) [p addObject:[NSString stringWithFormat:TFTL(@"chuỗi thua %ld", @"loss streak %ld"), (long)-_streak]];
-    if (gold < 50) [p addObject:[NSString stringWithFormat:TFTL(@"thiếu %ld tới mốc %ld", @"%ld to %ld"), (long)(10 - gold % 10), (long)((gold / 10 + 1) * 10)]];
-    return [p componentsJoinedByString:@" · "];
+    NSInteger interest = MIN(5, gold / 10);
+    NSInteger sa = labs((long)_streak);
+    NSInteger sb = sa >= 5 ? 3 : (sa == 4 ? 2 : (sa >= 2 ? 1 : 0));
+    NSMutableArray *lines = [NSMutableArray array];
+    // Dòng 1: chuỗi + vàng thực nhận vòng trước
+    NSMutableArray *l1 = [NSMutableArray array];
+    if (_streak > 0) [l1 addObject:[NSString stringWithFormat:TFTL(@"🔥 Chuỗi thắng %ld", @"🔥 Win streak %ld"), (long)_streak]];
+    else if (_streak < 0) [l1 addObject:[NSString stringWithFormat:TFTL(@"❄️ Chuỗi thua %ld", @"❄️ Loss streak %ld"), (long)-_streak]];
+    else [l1 addObject:TFTL(@"Chưa có chuỗi", @"No streak")];
+    if (_lastIncome > 0 && _lastIncomeRound.length)
+        [l1 addObject:[NSString stringWithFormat:TFTL(@"vòng %@ nhận +%ld vàng", @"got +%2$ld gold in %1$@"), _lastIncomeRound, (long)_lastIncome]];
+    [lines addObject:[l1 componentsJoinedByString:@" · "]];
+    // Dòng 2: cách tính vàng cuối vòng
+    NSString *calc = [NSString stringWithFormat:TFTL(@"💰 Cuối vòng: 5 cơ bản + %ld lãi%@ = +%ld (+1 nếu thắng)", @"💰 End of round: 5 base + %ld interest%@ = +%ld (+1 if you win)"),
+                      (long)interest, sb ? [NSString stringWithFormat:TFTL(@" + %ld chuỗi", @" + %ld streak"), (long)sb] : @"", (long)inc];
+    if (gold < 50) calc = [calc stringByAppendingFormat:TFTL(@" · thiếu %ld tới mốc %ld", @" · %ld to %ld"), (long)(10 - gold % 10), (long)((gold / 10 + 1) * 10)];
+    [lines addObject:calc];
+    return [lines componentsJoinedByString:@"\n"];
 }
 
 // "Ván này 3T–2B (60%) · 12 trận: hạng TB 4.1 · Top4 58% · Top1 2"
@@ -2025,8 +2057,8 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
     m.metaLine = [shortAdv componentsJoinedByString:@"\n"];   // mỗi gợi ý 1 dòng, hiện đủ chữ
 
     // Giữ ổn định: chỉ đổi lời khuyên khi tình huống đổi (vòng, cấp, mốc 10 vàng, shop, lõi, hạng, câu AI).
-    NSString *key = [NSString stringWithFormat:@"%@|%ld|%ld|%@|%d|%ld|%@|%lu|%@",
-                     m.round, (long)m.level, (long)(m.gold / 10), [_liveShop componentsJoinedByString:@","],
+    NSString *key = [NSString stringWithFormat:@"%@|%ld|%ld|%ld|%ld|%@|%d|%ld|%@|%lu|%@",
+                     m.round, (long)m.level, (long)(m.gold / 10), (long)_streak, (long)_lastIncome, [_liveShop componentsJoinedByString:@","],
                      (_augOffer.count && CFAbsoluteTimeGetCurrent() - _augOfferAt < 15) + 2 * (_itemOffer.count && CFAbsoluteTimeGetCurrent() - _itemOfferAt < 20), (long)m.place,
                      _selectedComp.compId, (unsigned long)m.decision.hash, _autoAIRunning ? @"ai" : @""];
     if ([key isEqualToString:_hudKey] && _hudCache) {
