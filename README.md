@@ -38,6 +38,7 @@
 | ✨ | **Lõi gợi ý** | Icon, tier và mô tả lõi hợp với đội. |
 | 🤖 | **AI trong máy** | 2 chế độ: **Tự động** (tự hỏi khi đổi cấp/đội/ván) và **Nhập thủ công**. Câu trả lời bám đội meta đang theo. |
 | 🛒 | **Gợi ý mua bán** | Đọc shop, sàn, hàng chờ: mua gì, bán tướng ngoài đội nào, đưa ai lên sân, dồn đồ cho ai. |
+| 📡 | **Live đọc màn hình** | Bấm **Bắt đầu Live**, chọn *TFT Coach Live*. App đọc chữ trên màn hình game (vòng, vàng, cấp) bằng OCR của iOS và tự cập nhật HUD. Không sửa game, không đọc bộ nhớ game. |
 | 🎮 | **Ván của bạn** | Nhập nhanh vòng, cấp, vàng, máu bằng nút ± và chạm ảnh tướng để đánh dấu Trên sàn / Hàng chờ / Shop (giữ lâu để đổi sao). Lời khuyên, HUD và AI cập nhật ngay. |
 | 💰 | **Kinh tế real-time** | Giữ vàng, lên cấp, slow roll hay roll xuống theo kiểu đội (Fast 8 / Reroll). Có rung và thông báo. |
 | 🪟 | **HUD nổi (PiP)** | Khung nổi trên game: đội, cấp, bàn cờ, lời khuyên, câu AI. Nút tua để đổi cấp. |
@@ -69,7 +70,8 @@ Danh sách đội meta mới nhất. Kéo xuống để cập nhật, gõ tên t
 - Bấm **Theo đội này** để HUD, cảnh báo và AI dùng đội đó.
 
 ### 3. Tab **HUD & AI**
-- **Ván của bạn:** chỉnh **Vòng / Cấp / Vàng / Máu** bằng nút ±, chọn **Trên sàn · Hàng chờ · Shop** rồi chạm ảnh tướng để đánh dấu, giữ lâu để đổi số sao. iOS không cho app đọc dữ liệu từ game khác, nên phần này cần bạn bấm vài cái mỗi vòng.
+- **Live đọc màn hình:** ở mục *Ván của bạn*, bấm **Bắt đầu Live đọc màn hình** → chọn **TFT Coach Live** → **Bắt đầu phát**, rồi mở game và bật **HUD nổi**. Cứ khoảng 1 giây app đọc vòng, vàng, cấp một lần và tự điền vào bảng. Muốn dừng thì bấm chấm đỏ trên thanh trạng thái. Dòng *OCR* nhỏ hiện chữ app đọc được để dễ kiểm tra.
+- **Ván của bạn:** chỉnh **Vòng / Cấp / Vàng / Máu** bằng nút ±, chọn **Trên sàn · Hàng chờ · Shop** rồi chạm ảnh tướng để đánh dấu, giữ lâu để đổi số sao. Vòng, vàng, cấp có thể tự điền bằng Live. Tướng trên sàn, hàng chờ và máu thì bạn chạm để nhập.
 - **Thẻ HUD:** đội, cấp + vòng lên cấp, lời khuyên kinh tế, bàn cờ, mốc kế tiếp, câu AI, rank/vàng/máu. Chạm để mở trang theo cấp.
 - **HUD nổi**, **Báo**, **Thắng / Thua / Ghi trận** (giúp model dự đoán top 4 học theo bạn).
 - **Hỏi AI:** chọn **Tự động** hoặc **Nhập thủ công**.

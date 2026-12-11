@@ -76,6 +76,8 @@ NSString *TFTLevelPrompt(TFTMetaComp *comp, TFTCompGuide *guide, NSInteger level
 - (NSString *)round;                                   // "4-2"
 - (NSString *)stateTextWithComp:(nullable TFTMetaComp *)comp;  // văn bản theo mẫu cho AI + bộ tư vấn
 - (void)save;
+// Cập nhật từ Live đọc màn hình (nil / -1 = giữ nguyên). Trả về YES nếu có thay đổi.
+- (BOOL)applyScreenRound:(nullable NSString *)round gold:(NSInteger)gold level:(NSInteger)level;
 @end
 
 // Nút tròn nổi, kéo được, tự bám mép màn hình.

@@ -163,6 +163,39 @@ def build(name, with_model):
         plistlib.dump(info, fh, fmt=plistlib.FMT_BINARY)
     with open(f"{app}/PkgInfo", "w") as fh:
         fh.write("APPL????")
+    # Extension Live đọc màn hình
+    ext_bin = os.path.join(os.path.dirname(BIN), "TFTScreenReader")
+    if os.path.exists(ext_bin):
+        appex = f"{app}/PlugIns/TFTScreenReader.appex"
+        os.makedirs(appex, exist_ok=True)
+        shutil.copy2(ext_bin, f"{appex}/TFTScreenReader")
+        os.chmod(f"{appex}/TFTScreenReader", 0o755)
+        ext_info = {
+            "CFBundleDevelopmentRegion": "vi",
+            "CFBundleDisplayName": "TFT Coach Live",
+            "CFBundleName": "TFTScreenReader",
+            "CFBundleExecutable": "TFTScreenReader",
+            "CFBundleIdentifier": info["CFBundleIdentifier"] + ".ScreenReader",
+            "CFBundleInfoDictionaryVersion": "6.0",
+            "CFBundlePackageType": "XPC!",
+            "CFBundleShortVersionString": info["CFBundleShortVersionString"],
+            "CFBundleVersion": info["CFBundleVersion"],
+            "CFBundleSupportedPlatforms": ["iPhoneOS"],
+            "DTPlatformName": "iphoneos",
+            "DTSDKName": "iphoneos16.5",
+            "DTPlatformVersion": "16.5",
+            "MinimumOSVersion": "15.0",
+            "UIDeviceFamily": [1, 2],
+            "NSExtension": {
+                "NSExtensionPointIdentifier": "com.apple.broadcast-services-upload",
+                "NSExtensionPrincipalClass": "TFTSampleHandler",
+                "RPBroadcastProcessMode": "RPBroadcastProcessModeSampleBuffer",
+            },
+        }
+        with open(f"{appex}/Info.plist", "wb") as fh:
+            plistlib.dump(ext_info, fh, fmt=plistlib.FMT_BINARY)
+    else:
+        print("Warning: TFTScreenReader not found, skipping Live extension")
     if with_model:
         shutil.copy2(MODEL, f"{app}/tft-qwen3-0.6b-q8_0.gguf")
 

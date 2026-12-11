@@ -6,6 +6,7 @@
 #import "tft_comp_advisor.h"
 #import "tft_engine.h"
 #import "tft_coach_screen.h"
+#import "tft_screen_link.h"
 #import "tft_comp_views.h"
 #import "tft_lang.h"
 #import "tft_hook_bridge.h"
@@ -489,10 +490,12 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
 
     // Ván của bạn: nhập nhanh vòng, cấp, vàng, máu, tướng (iOS không cho app đọc dữ liệu từ game khác)
     [_stack addArrangedSubview:[self sectionLabel:TFTL(@"Ván của bạn", @"Your game")]];
+    [_stack addArrangedSubview:[TFTLiveReaderView new]];
     _statePanel = [TFTGameStatePanel new];
     __weak typeof(self) weakPanel = self;
     _statePanel.onChange = ^{ [weakPanel quickStateChanged]; };
     [_stack addArrangedSubview:_statePanel];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(screenStateArrived:) name:TFTScreenStateNotification object:nil];
 
     _pipButton = [self gridButton:TFTL(@"HUD nổi", @"Floating HUD") icon:@"rectangle.on.rectangle" action:@selector(togglePiP)];
     _alertButton = [self gridButton:(_alertsEnabled ? TFTL(@"Báo: Bật", @"Alerts: On") : TFTL(@"Báo: Tắt", @"Alerts: Off"))
@@ -1284,6 +1287,15 @@ static bool OnPiece(const char *utf8, void *user) {
         [self pickComp:c preset:-1];
         [self flashStatus:[NSString stringWithFormat:TFTL(@"Đang theo đội: %@", @"Now following: %@"), c.name]];
     }
+}
+
+- (void)screenStateArrived:(NSNotification *)n {
+    NSDictionary *st = n.userInfo;
+    if (![st[@"live"] boolValue]) return;
+    NSString *r = [st[@"round"] isKindOfClass:NSString.class] ? st[@"round"] : nil;
+    NSInteger g = st[@"gold"] ? [st[@"gold"] integerValue] : -1;
+    NSInteger l = st[@"level"] ? [st[@"level"] integerValue] : -1;
+    [_statePanel applyScreenRound:r gold:g level:l];
 }
 
 - (void)quickStateChanged {

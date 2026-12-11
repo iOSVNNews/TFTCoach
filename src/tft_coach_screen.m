@@ -1251,6 +1251,18 @@ static NSArray<NSString *> *AllRounds(void) {
     _hpL.text = [NSString stringWithFormat:@"%ld", (long)_hp];
 }
 
+- (BOOL)applyScreenRound:(NSString *)round gold:(NSInteger)gold level:(NSInteger)level {
+    BOOL ch = NO;
+    if (round.length) {
+        NSUInteger i = [AllRounds() indexOfObject:round];
+        if (i != NSNotFound && (NSInteger)i != _stageIndex) { _stageIndex = i; ch = YES; }
+    }
+    if (gold >= 0 && gold <= 300 && gold != _gold) { _gold = gold; ch = YES; }
+    if (level >= 1 && level <= 10 && level != _level) { _level = level; ch = YES; }
+    if (ch) { [self refreshLabels]; [self save]; if (self.onChange) self.onChange(); }
+    return ch;
+}
+
 - (void)save {
     [NSUserDefaults.standardUserDefaults setObject:@{@"r": @(_stageIndex), @"l": @(_level), @"g": @(_gold), @"h": @(_hp),
                                                      @"b": _board, @"c": _bench, @"s": _shop} forKey:@"quickState"];

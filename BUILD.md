@@ -74,3 +74,15 @@ g++ -std=c++17 -Wall -Wextra -Isrc src/tft_predictor.cpp src/tft_hook_bridge.cpp
 ```
 
 `src/compat.m` supplies `__isPlatformVersionAtLeast`, which Xcode's compiler-rt normally provides.
+
+
+## Live đọc màn hình (TFTScreenReader.appex)
+
+```sh
+xcrun --sdk iphoneos clang $T $I -fobjc-arc -fmodules -O2 -c src/tft_screen_link.m -o out/tft_screen_link.o
+# thêm out/tft_screen_link.o và -framework ReplayKit khi link TFTCoach
+xcrun --sdk iphoneos clang $T -fobjc-arc -fmodules -fapplication-extension -O2 src/tft_broadcast.m \
+  -e _NSExtensionMain -framework Foundation -framework ReplayKit -framework Vision \
+  -framework CoreMedia -framework CoreVideo -framework ImageIO -o out/TFTScreenReader
+```
+`package.py` tự đặt extension vào `TFTCoach.app/PlugIns/TFTScreenReader.appex`.

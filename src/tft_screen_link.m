@@ -1,0 +1,164 @@
+#import "tft_screen_link.h"
+#import "tft_comp_views.h"
+#import "tft_lang.h"
+#import <ReplayKit/ReplayKit.h>
+#include <sys/socket.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <fcntl.h>
+#include <unistd.h>
+
+NSString *const TFTScreenStateNotification = @"TFTScreenStateNotification";
+static const uint16_t kTFTLinkPort = 47823;
+
+@implementation TFTScreenLink {
+    int _fd;
+    dispatch_source_t _src;
+    dispatch_queue_t _q;
+}
+
++ (instancetype)shared {
+    static TFTScreenLink *s;
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{ s = [TFTScreenLink new]; });
+    return s;
+}
+
+- (void)start {
+    if (_src) return;
+    _q = dispatch_queue_create("tft.link", DISPATCH_QUEUE_SERIAL);
+    _fd = socket(AF_INET, SOCK_STREAM, 0);
+    if (_fd < 0) return;
+    int one = 1;
+    setsockopt(_fd, SOL_SOCKET, SO_REUSEADDR, &one, sizeof one);
+    struct sockaddr_in a = {0};
+    a.sin_len = sizeof a;
+    a.sin_family = AF_INET;
+    a.sin_port = htons(kTFTLinkPort);
+    a.sin_addr.s_addr = htonl(INADDR_LOOPBACK);
+    if (bind(_fd, (struct sockaddr *)&a, sizeof a) != 0 || listen(_fd, 8) != 0) { close(_fd); _fd = -1; return; }
+    fcntl(_fd, F_SETFL, fcntl(_fd, F_GETFL, 0) | O_NONBLOCK);
+    _src = dispatch_source_create(DISPATCH_SOURCE_TYPE_READ, (uintptr_t)_fd, 0, _q);
+    __weak typeof(self) w = self;
+    dispatch_source_set_event_handler(_src, ^{ [w acceptAll]; });
+    dispatch_resume(_src);
+}
+
+- (void)acceptAll {
+    for (;;) {
+        int c = accept(_fd, NULL, NULL);
+        if (c < 0) return;
+        int one = 1;
+        setsockopt(c, SOL_SOCKET, SO_NOSIGPIPE, &one, sizeof one);
+        struct timeval tv = {0, 300000};
+        setsockopt(c, SOL_SOCKET, SO_RCVTIMEO, &tv, sizeof tv);
+        NSMutableData *buf = [NSMutableData data];
+        char tmp[2048];
+        for (int i = 0; i < 8 && buf.length < 16384; i++) {
+            ssize_t n = recv(c, tmp, sizeof tmp, 0);
+            if (n <= 0) break;
+            [buf appendBytes:tmp length:(NSUInteger)n];
+            if (memchr(tmp, '\n', (size_t)n)) break;
+        }
+        close(c);
+        NSDictionary *st = buf.length ? [NSJSONSerialization JSONObjectWithData:buf options:0 error:nil] : nil;
+        if (![st isKindOfClass:NSDictionary.class]) continue;
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self->_live = [st[@"live"] boolValue];
+            self->_lastState = st;
+            self->_lastTime = CFAbsoluteTimeGetCurrent();
+            [NSNotificationCenter.defaultCenter postNotificationName:TFTScreenStateNotification object:self userInfo:st];
+        });
+    }
+}
+@end
+
+
+@implementation TFTLiveReaderView {
+    RPSystemBroadcastPickerView *_picker;
+    UIButton *_button;
+    UILabel *_status, *_seen;
+}
+
+- (instancetype)initWithFrame:(CGRect)frame {
+    if ((self = [super initWithFrame:frame])) {
+        [[TFTScreenLink shared] start];
+        _picker = [[RPSystemBroadcastPickerView alloc] initWithFrame:CGRectMake(0, 0, 44, 44)];
+        _picker.preferredExtension = [NSBundle.mainBundle.bundleIdentifier stringByAppendingString:@".ScreenReader"];
+        _picker.showsMicrophoneButton = NO;
+        _picker.alpha = 0.011;   // giữ trong cây view để bấm thay, nhưng gần như ẩn
+        _picker.userInteractionEnabled = NO;
+        [self addSubview:_picker];
+
+        UIButtonConfiguration *c = [UIButtonConfiguration filledButtonConfiguration];
+        c.baseBackgroundColor = [UIColor colorWithRed:0.85 green:0.22 blue:0.32 alpha:1];
+        c.cornerStyle = UIButtonConfigurationCornerStyleLarge;
+        c.image = [UIImage systemImageNamed:@"dot.radiowaves.left.and.right"];
+        c.imagePadding = 8;
+        c.contentInsets = NSDirectionalEdgeInsetsMake(12, 12, 12, 12);
+        c.titleTextAttributesTransformer = ^NSDictionary *(NSDictionary *in) {
+            NSMutableDictionary *m = [in mutableCopy];
+            m[NSFontAttributeName] = TFTRoundedFont(16, UIFontWeightBold);
+            return m;
+        };
+        _button = [UIButton buttonWithConfiguration:c primaryAction:nil];
+        [_button addTarget:self action:@selector(tapped) forControlEvents:UIControlEventTouchUpInside];
+        TFTAddPressAnimation(_button);
+
+        _status = [UILabel new];
+        _status.font = TFTRoundedFont(14, UIFontWeightSemibold);
+        _status.textColor = [UIColor colorWithWhite:0.85 alpha:1];
+        _status.numberOfLines = 0;
+        _seen = [UILabel new];
+        _seen.font = TFTRoundedFont(11, UIFontWeightRegular);
+        _seen.textColor = [UIColor colorWithWhite:0.5 alpha:1];
+        _seen.numberOfLines = 2;
+
+        UIStackView *col = [[UIStackView alloc] initWithArrangedSubviews:@[_button, _status, _seen]];
+        col.axis = UILayoutConstraintAxisVertical;
+        col.spacing = 6;
+        col.translatesAutoresizingMaskIntoConstraints = NO;
+        [self addSubview:col];
+        [NSLayoutConstraint activateConstraints:@[
+            [col.topAnchor constraintEqualToAnchor:self.topAnchor],
+            [col.bottomAnchor constraintEqualToAnchor:self.bottomAnchor],
+            [col.leadingAnchor constraintEqualToAnchor:self.leadingAnchor],
+            [col.trailingAnchor constraintEqualToAnchor:self.trailingAnchor],
+        ]];
+        [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(update) name:TFTScreenStateNotification object:nil];
+        [NSTimer scheduledTimerWithTimeInterval:3 target:self selector:@selector(update) userInfo:nil repeats:YES];
+        [self update];
+    }
+    return self;
+}
+
+- (void)tapped {
+    // Bấm nút thật bên trong RPSystemBroadcastPickerView để mở bảng Phát màn hình của iOS.
+    for (UIView *v in _picker.subviews) {
+        if ([v isKindOfClass:UIButton.class]) { [(UIButton *)v sendActionsForControlEvents:UIControlEventTouchUpInside]; return; }
+    }
+}
+
+- (void)update {
+    TFTScreenLink *L = [TFTScreenLink shared];
+    BOOL fresh = L.live && CFAbsoluteTimeGetCurrent() - L.lastTime < 8;
+    UIButtonConfiguration *c = _button.configuration;
+    c.title = fresh ? TFTL(@"Đang Live · bấm để dừng", @"Live · tap to stop") : TFTL(@"Bắt đầu Live đọc màn hình", @"Start Live screen reading");
+    c.baseBackgroundColor = fresh ? [UIColor colorWithRed:0.18 green:0.62 blue:0.42 alpha:1] : [UIColor colorWithRed:0.85 green:0.22 blue:0.32 alpha:1];
+    _button.configuration = c;
+    NSDictionary *st = L.lastState;
+    if (fresh) {
+        NSMutableArray *parts = [NSMutableArray array];
+        [parts addObject:[NSString stringWithFormat:@"%@ %@", TFTL(@"Vòng", @"Round"), st[@"round"] ?: @"?"]];
+        [parts addObject:[NSString stringWithFormat:@"%@ %@", TFTL(@"Vàng", @"Gold"), st[@"gold"] ?: @"?"]];
+        [parts addObject:[NSString stringWithFormat:@"%@ %@", TFTL(@"Cấp", @"Level"), st[@"level"] ?: @"?"]];
+        _status.text = [NSString stringWithFormat:@"%@: %@", TFTL(@"Đọc được", @"Reading"), [parts componentsJoinedByString:@" · "]];
+        NSArray *seen = st[@"seen"];
+        _seen.text = [seen isKindOfClass:NSArray.class] && seen.count ? [NSString stringWithFormat:@"OCR: %@", [seen componentsJoinedByString:@" | "]] : nil;
+    } else {
+        _status.text = TFTL(@"Bấm nút, chọn \"TFT Coach Live\" → Bắt đầu phát, rồi mở game. App sẽ tự đọc vòng, vàng, cấp trên màn hình. Bật HUD nổi để xem gợi ý khi đang chơi.",
+                            @"Tap, pick \"TFT Coach Live\" → Start Broadcast, then open the game. The app reads round, gold and level from the screen. Turn on Floating HUD to see tips while playing.");
+        _seen.text = nil;
+    }
+}
+@end
