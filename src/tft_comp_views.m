@@ -783,7 +783,7 @@ static NSArray *StyleColors(NSString *style) {
     self.navigationItem.hidesSearchBarWhenScrolling = NO;
 
     UIView *header = [[UIView alloc] initWithFrame:CGRectMake(0, 0, 320, 96)];
-    _seg = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Tất cả", @"All"), @"lolchess.gg", @"MetaTFT"]];
+    _seg = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Tất cả", @"All"), @"Academy", @"lolchess", @"MetaTFT"]];
     _seg.selectedSegmentIndex = 0;
     [_seg setTitleTextAttributes:@{NSFontAttributeName: TFTRoundedFont(MIN(18, _fontSize - 3), UIFontWeightSemibold)} forState:UIControlStateNormal];
     [_seg addTarget:self action:@selector(reload) forControlEvents:UIControlEventValueChanged];
@@ -835,8 +835,9 @@ static NSArray *StyleColors(NSString *style) {
     TFTMetaStore *s = TFTMetaStore.shared;
     NSMutableArray *rows = [NSMutableArray array];
     for (TFTMetaComp *c in s.comps) {
-        if (_seg.selectedSegmentIndex == 1 && ![c.source isEqualToString:@"lolchess"]) continue;
-        if (_seg.selectedSegmentIndex == 2 && ![c.source isEqualToString:@"MetaTFT"]) continue;
+        if (_seg.selectedSegmentIndex == 1 && ![c.source isEqualToString:@"TFT Academy"]) continue;
+        if (_seg.selectedSegmentIndex == 2 && ![c.source isEqualToString:@"lolchess"]) continue;
+        if (_seg.selectedSegmentIndex == 3 && ![c.source isEqualToString:@"MetaTFT"]) continue;
         if (_query.length) {
             NSString *hay = [[c.name stringByAppendingString:@" "] stringByAppendingString:[c unitsCSV]].lowercaseString;
             if (![hay containsString:_query]) continue;

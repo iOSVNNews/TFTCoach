@@ -154,6 +154,8 @@ def build(name, with_model):
         "UISupportedInterfaceOrientations": ["UIInterfaceOrientationPortrait"],
         "UISupportedInterfaceOrientations~ipad": ["UIInterfaceOrientationPortrait", "UIInterfaceOrientationPortraitUpsideDown", "UIInterfaceOrientationLandscapeLeft", "UIInterfaceOrientationLandscapeRight"],
         "UIFileSharingEnabled": True,
+        "NSAppTransportSecurity": {"NSAllowsLocalNetworking": True, "NSAllowsArbitraryLoads": True},
+        "NSLocalNetworkUsageDescription": "Kết nối tới máy chủ AI riêng của bạn trong mạng nội bộ (Ollama, LM Studio…).",
         "LSSupportsOpeningDocumentsInPlace": True,
         "CFBundleIcons": {"CFBundlePrimaryIcon": {"CFBundleIconFiles": ["AppIcon60x60"]}},
         "UIAppFonts": fonts,

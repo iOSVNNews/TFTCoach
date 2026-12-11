@@ -42,8 +42,8 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 @end
 
 @interface TFTMetaComp : NSObject
-@property (nonatomic, copy) NSString *compId;   // "lolchess:<tên>" hoặc "metatft:<cluster>"
-@property (nonatomic, copy) NSString *source;   // "lolchess" / "MetaTFT"
+@property (nonatomic, copy) NSString *compId;   // "lolchess:<tên>", "metatft:<cluster>" hoặc "academy:<slug>"
+@property (nonatomic, copy) NSString *source;   // "lolchess" / "MetaTFT" / "TFT Academy"
 @property (nonatomic, copy) NSString *name;
 @property (nonatomic, copy) NSString *tier;     // S/A/B/C hoặc ""
 @property (nonatomic, copy) NSString *levelling; // "Fast 8", "Reroll L6"...
@@ -59,6 +59,12 @@ extern NSString *const TFTMetaStoreDidUpdateNotification;
 @property (nonatomic, copy) NSArray<NSString *> *augmentKeys;  // khoá gốc (lolchess)
 @property (nonatomic, copy) NSArray<TFTMetaTrait *> *traits;   // tộc/hệ đang kích hoạt
 @property (nonatomic, copy, nullable) NSDictionary<NSNumber *, NSArray<TFTMetaUnit *> *> *levelBoards;   // đội tự build: đội theo từng cấp
+@property (nonatomic, copy, nullable) NSArray<NSString *> *tips;          // TFT Academy: mẹo theo giai đoạn ("Stage 2: …")
+@property (nonatomic, copy, nullable) NSArray<TFTMetaUnit *> *earlyUnits; // TFT Academy: đội đầu trận
+@property (nonatomic, copy, nullable) NSArray<TFTMetaItem *> *carousel;   // TFT Academy: đồ ưu tiên ở vòng đi chợ
+@property (nonatomic, copy, nullable) NSString *difficulty;               // TFT Academy: EASY / MEDIUM / HARD
+// Mẹo của giai đoạn đang chơi (vd round "3-2" → mẹo "Stage 3"), nil nếu không có.
+- (nullable NSString *)tipForRound:(NSString *)round;
 
 - (NSString *)carryName;
 - (NSString *)unitsCSV;

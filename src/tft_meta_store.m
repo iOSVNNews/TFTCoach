@@ -327,7 +327,26 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
     return @{@"id": _compId ?: @"", @"src": _source ?: @"", @"n": _name ?: @"", @"t": _tier ?: @"",
              @"lv": _levelling ?: @"", @"tag": _tag ?: @"", @"avg": @(_avgPlace), @"t4": @(_top4Rate),
              @"w": @(_winRate), @"p": @(_pickRate), @"g": @(_games), @"c": @(_cost),
-             @"u": units, @"a": _augments ?: @[], @"ak": _augmentKeys ?: @[], @"tr": [self traitDicts], @"lb": [self levelBoardDicts]};
+             @"u": units, @"a": _augments ?: @[], @"ak": _augmentKeys ?: @[], @"tr": [self traitDicts], @"lb": [self levelBoardDicts],
+             @"tp": _tips ?: @[], @"eu": [self unitDicts:_earlyUnits], @"cr": [self itemDicts:_carousel], @"df": _difficulty ?: @""};
+}
+
+- (NSArray *)unitDicts:(NSArray<TFTMetaUnit *> *)a { NSMutableArray *o = [NSMutableArray array]; for (TFTMetaUnit *u in a) [o addObject:[u dictionary]]; return o; }
+- (NSArray *)itemDicts:(NSArray<TFTMetaItem *> *)a { NSMutableArray *o = [NSMutableArray array]; for (TFTMetaItem *i in a) [o addObject:[i dictionary]]; return o; }
+
+- (NSString *)tipForRound:(NSString *)round {
+    NSArray *rp = [round componentsSeparatedByString:@"-"];
+    if (rp.count != 2 || !_tips.count) return nil;
+    NSInteger st = [rp[0] integerValue];
+    NSString *best = nil; NSInteger bestStage = -1;
+    for (NSString *t in _tips) {
+        NSScanner *sc = [NSScanner scannerWithString:t];
+        [sc scanUpToCharactersFromSet:NSCharacterSet.decimalDigitCharacterSet intoString:nil];
+        NSInteger n = 0;
+        if (![sc scanInteger:&n]) continue;
+        if (n <= st && n > bestStage) { bestStage = n; best = t; }   // mẹo của giai đoạn gần nhất đã tới
+    }
+    return best;
 }
 
 - (NSDictionary *)levelBoardDicts {
@@ -367,6 +386,16 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
     NSMutableArray *tr = [NSMutableArray array];
     for (id x in Arr(d[@"tr"])) [tr addObject:[TFTMetaTrait traitFromDictionary:Dict(x)]];
     c.traits = tr;
+    NSMutableArray *tp = [NSMutableArray array];
+    for (id x in Arr(d[@"tp"])) if (Str(x).length) [tp addObject:Str(x)];
+    c.tips = tp.count ? tp : nil;
+    NSMutableArray *eu = [NSMutableArray array];
+    for (id x in Arr(d[@"eu"])) [eu addObject:[TFTMetaUnit unitFromDictionary:Dict(x)]];
+    c.earlyUnits = eu.count ? eu : nil;
+    NSMutableArray *cr = [NSMutableArray array];
+    for (id x in Arr(d[@"cr"])) [cr addObject:[TFTMetaItem itemFromDictionary:Dict(x)]];
+    c.carousel = cr.count ? cr : nil;
+    c.difficulty = Str(d[@"df"]).length ? Str(d[@"df"]) : nil;
     return c;
 }
 @end
@@ -432,6 +461,9 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
     NSMutableDictionary<NSString *, TFTCompGuide *> *_guides;
     NSArray<TFTMetaComp *> *_lolchess;
     NSArray<TFTMetaComp *> *_metatft;
+    NSArray<TFTMetaComp *> *_academy;
+    NSString *_academyPatch;
+    NSDictionary<NSString *, NSString *> *_acAugTier, *_acItemTier;   // TFT Academy: apiName → bậc
     NSString *_lolchessPatch;
     NSString *_metatftPatch;
     NSURLSession *_session;
@@ -457,6 +489,7 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
         _metatftSet = @"TFTSet19";
         _lolchess = @[];
         _metatft = @[];
+        _academy = @[];
         _patchLabel = @"";
         _lastError = @"";
         [self loadCache];
@@ -466,7 +499,7 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
 }
 
 - (void)languageChanged {
-    _lolchess = @[]; _metatft = @[]; _lookup = nil; _lastUpdated = nil;
+    _lolchess = @[]; _metatft = @[]; _academy = @[]; _lookup = nil; _lastUpdated = nil;
     [_guides removeAllObjects];
     [self loadCache];
     [NSNotificationCenter.defaultCenter postNotificationName:TFTMetaStoreDidUpdateNotification object:self];
@@ -474,7 +507,7 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
 }
 
 - (NSArray<TFTMetaComp *> *)comps {
-    return [_lolchess arrayByAddingObjectsFromArray:_metatft];
+    return [[_academy ?: @[] arrayByAddingObjectsFromArray:_lolchess] arrayByAddingObjectsFromArray:_metatft];
 }
 
 - (TFTMetaComp *)compWithId:(NSString *)compId {
@@ -526,6 +559,7 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
         it.name = name;
         it.imageURL = [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/items/%@.png", low];
         it.desc = TFTFormatGameText(Str(d[@"desc"]), d);
+        it.tier = _acItemTier[api] ?: @"";
         NSMutableArray *parts = [NSMutableArray array];
         for (id ck in comp) {
             NSDictionary *cd = Dict(ref[Str(ck)]);
@@ -603,6 +637,10 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
     }
     _lolchess = [self compsFromArray:root[@"lolchess"]];
     _metatft = [self compsFromArray:root[@"metatft"]];
+    _academy = [self compsFromArray:root[@"academy"]];
+    _academyPatch = Str(root[@"ap"]);
+    _acAugTier = Dict(root[@"aat"]);
+    _acItemTier = Dict(root[@"ait"]);
     _lolchessPatch = Str(root[@"lp"]);
     _metatftPatch = Str(root[@"mp"]);
     if (Str(root[@"ms"]).length) _metatftSet = Str(root[@"ms"]);
@@ -619,10 +657,13 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
     NSMutableArray *l = [NSMutableArray array], *m = [NSMutableArray array];
     for (TFTMetaComp *c in _lolchess) [l addObject:[c dictionary]];
     for (TFTMetaComp *c in _metatft) [m addObject:[c dictionary]];
+    NSMutableArray *ac = [NSMutableArray array];
+    for (TFTMetaComp *c in _academy) [ac addObject:[c dictionary]];
     NSMutableArray *guides = [NSMutableArray array];
     for (TFTCompGuide *g in _guides.allValues) [guides addObject:[g dictionary]];
     NSDictionary *root = @{@"updated": @(_lastUpdated.timeIntervalSince1970), @"lp": _lolchessPatch ?: @"",
                            @"mp": _metatftPatch ?: @"", @"ms": _metatftSet ?: @"", @"lolchess": l, @"metatft": m,
+                           @"academy": ac, @"ap": _academyPatch ?: @"", @"aat": _acAugTier ?: @{}, @"ait": _acItemTier ?: @{},
                            @"guides3": guides};
     NSData *data = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
     [data writeToURL:[self cacheURL] atomically:YES];
@@ -630,6 +671,7 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
 
 - (void)rebuildPatchLabel {
     NSMutableArray *p = [NSMutableArray array];
+    if (_academy.count) [p addObject:_academyPatch.length ? [@"TFT Academy " stringByAppendingString:_academyPatch] : @"TFT Academy"];
     if (_lolchessPatch.length) [p addObject:[NSString stringWithFormat:@"lolchess %@", _lolchessPatch]];
     if (_metatftPatch.length) [p addObject:[NSString stringWithFormat:@"MetaTFT %@", _metatftPatch]];
     _patchLabel = [p componentsJoinedByString:@" · "];
@@ -688,14 +730,23 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
             dispatch_group_leave(g);
         }];
 
+        __block NSArray *ac = nil; __block NSString *acErr = nil;
+        dispatch_group_enter(g);
+        [self fetchAcademy:^(NSArray *comps, NSString *err) {
+            ac = comps; acErr = err;
+            dispatch_group_leave(g);
+        }];
+
         dispatch_group_notify(g, dispatch_get_main_queue(), ^{
             BOOL any = NO;
+            if (ac.count) { self->_academy = ac; any = YES; }
             if (lol.count) { self->_lolchess = lol; self->_lolchessPatch = lolPatch ?: @""; any = YES; }
             if (self->_lookup.count) [self fillUnlocksForComps:self->_lolchess];
             if (mt.count) { self->_metatft = mt; self->_metatftPatch = mtPatch ?: @""; any = YES; }
             NSMutableArray *errs = [NSMutableArray array];
             if (lolErr) [errs addObject:[NSString stringWithFormat:@"lolchess: %@", lolErr]];
             if (mtErr) [errs addObject:[NSString stringWithFormat:@"MetaTFT: %@", mtErr]];
+            if (acErr) [errs addObject:[NSString stringWithFormat:@"TFT Academy: %@", acErr]];
             self->_lastError = [errs componentsJoinedByString:@" · "];
             if (any) {
                 self->_lastUpdated = [NSDate date];
@@ -704,8 +755,8 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
             }
             self->_isRefreshing = NO;
             NSString *msg = any
-                ? [NSString stringWithFormat:TFTL(@"Đã cập nhật meta: %lu đội lolchess + %lu đội MetaTFT%@", @"Meta updated: %lu lolchess + %lu MetaTFT comps%@"),
-                   (unsigned long)self->_lolchess.count, (unsigned long)self->_metatft.count,
+                ? [NSString stringWithFormat:TFTL(@"Đã cập nhật meta: %lu đội TFT Academy + %lu lolchess + %lu MetaTFT%@", @"Meta updated: %lu TFT Academy + %lu lolchess + %lu MetaTFT comps%@"),
+                   (unsigned long)self->_academy.count, (unsigned long)self->_lolchess.count, (unsigned long)self->_metatft.count,
                    errs.count ? [NSString stringWithFormat:@" (%@)", self->_lastError] : @""]
                 : [NSString stringWithFormat:TFTL(@"Không cập nhật được meta (%@). Đang dùng dữ liệu cũ.", @"Could not update meta (%@). Using saved data."), self->_lastError];
             NSArray *waiters = [self->_waiters copy];
@@ -714,6 +765,185 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
             [NSNotificationCenter.defaultCenter postNotificationName:TFTMetaStoreDidUpdateNotification object:self];
         });
     });
+}
+
+#pragma mark tftacademy.com
+
+- (NSString *)setNumber {
+    NSString *digits = [[_metatftSet ?: @"TFTSet19" componentsSeparatedByCharactersInSet:NSCharacterSet.decimalDigitCharacterSet.invertedSet] componentsJoinedByString:@""];
+    return digits.length ? digits : @"19";
+}
+
+static NSDictionary *TierMap(id tierDict) {
+    NSMutableDictionary *m = [NSMutableDictionary dictionary];
+    NSDictionary *t = Dict(tierDict);
+    for (NSString *label in t) for (id api in Arr(t[label])) if (Str(api).length && !m[Str(api)]) m[Str(api)] = label;
+    return m;
+}
+
+- (void)fetchAcademy:(void (^)(NSArray *, NSString *))done {
+    NSString *set = [self setNumber];
+    NSString *ref = @"https://tftacademy.com/tierlist/comps";
+    // Bậc lõi và trang bị (dùng khi chọn lõi / chọn đồ).
+    [self getJSON:[NSString stringWithFormat:@"https://tftacademy.com/api/tierlist/augments?set=%@", set] referer:ref done:^(id json, NSString *e) {
+        NSMutableDictionary *m = [NSMutableDictionary dictionary];
+        for (id x in Arr(Dict(json)[@"augments_tierlists"])) {
+            NSString *stage = Str(Dict(x)[@"stage"]);
+            if (stage.length && ![stage isEqualToString:@"All"]) continue;
+            [m addEntriesFromDictionary:TierMap(Dict(x)[@"tier"])];
+        }
+        if (m.count) self->_acAugTier = m;
+    }];
+    [self getJSON:[NSString stringWithFormat:@"https://tftacademy.com/api/tierlist/items?set=%@", set] referer:ref done:^(id json, NSString *e) {
+        NSMutableDictionary *m = [NSMutableDictionary dictionary];
+        for (id x in Arr(Dict(json)[@"items_tierlists"])) [m addEntriesFromDictionary:TierMap(Dict(x)[@"tier"])];
+        if (m.count) self->_acItemTier = m;
+    }];
+    [self loadLookupForSet:_metatftSet ?: @"TFTSet19" done:^(NSDictionary *lookup) {
+        if (lookup.count && !self->_lookup.count) self->_lookup = lookup;
+        [self getJSON:[NSString stringWithFormat:@"https://tftacademy.com/api/tierlist/comps?set=%@", set] referer:ref done:^(id json, NSString *err) {
+            NSArray *guides = Arr(Dict(json)[@"guides"]);
+            if (!guides.count) { done(nil, err ?: TFTL(@"không có dữ liệu", @"no data")); return; }
+            NSArray *comps = [self buildAcademyComps:guides lookup:lookup.count ? lookup : (self->_lookup ?: @{})];
+            if (comps.count) self->_academyPatch = [NSString stringWithFormat:@"Set %@", set];
+            done(comps, comps.count ? nil : TFTL(@"không đọc được đội", @"could not read comps"));
+        }];
+    }];
+}
+
+- (NSArray *)buildAcademyComps:(NSArray *)guides lookup:(NSDictionary *)lookup {
+    NSMutableDictionary *unitRef = [NSMutableDictionary dictionary], *itemRef = [NSMutableDictionary dictionary], *traitRef = [NSMutableDictionary dictionary], *augRef = [NSMutableDictionary dictionary];
+    for (id u in Arr(lookup[@"units"])) unitRef[Str(Dict(u)[@"apiName"])] = u;
+    for (id i in Arr(lookup[@"items"])) itemRef[Str(Dict(i)[@"apiName"])] = i;
+    for (id t in Arr(lookup[@"traits"])) traitRef[Str(Dict(t)[@"apiName"])] = t;
+    for (id a in Arr(lookup[@"augments"])) augRef[Str(Dict(a)[@"apiName"])] = a;
+    NSString *(^img)(NSString *, NSString *) = ^NSString *(NSString *folder, NSString *api) {
+        return [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/%@/%@.png", folder, api.lowercaseString];
+    };
+    TFTMetaItem *(^makeItem)(NSString *) = ^TFTMetaItem *(NSString *ia) {
+        TFTMetaItem *it = [TFTMetaItem new];
+        it.key = ia;
+        NSString *nm = Str(Dict(itemRef[ia])[@"name"]);
+        it.name = nm.length ? nm : PrettyKey([[ia stringByReplacingOccurrencesOfString:@"DA_" withString:@""] stringByReplacingOccurrencesOfString:@"Component_" withString:@""]);
+        it.imageURL = img(@"items", ia);
+        it.tier = self->_acItemTier[ia] ?: @"";
+        NSMutableArray *cps = [NSMutableArray array];
+        for (id ck in Arr(Dict(itemRef[ia])[@"composition"])) {
+            TFTMetaItem *ci = [TFTMetaItem new];
+            ci.key = Str(ck);
+            ci.name = Str(Dict(itemRef[ci.key])[@"name"]);
+            ci.imageURL = img(@"items", ci.key);
+            [cps addObject:ci];
+        }
+        it.components = cps;
+        return it;
+    };
+    TFTMetaUnit *(^makeUnit)(NSDictionary *) = ^TFTMetaUnit *(NSDictionary *d) {
+        NSString *api = Str(d[@"apiName"]);
+        NSDictionary *ref = Dict(unitRef[api]);
+        NSInteger cost = [ref[@"cost"] integerValue];
+        if (!ref.count || cost < 1 || cost > 8) return nil;   // bỏ vật trang trí / triệu hồi trên bàn
+        TFTMetaUnit *u = [TFTMetaUnit new];
+        u.key = api;
+        u.name = Str(ref[@"name"]);
+        u.cost = cost;
+        u.star = [d[@"stars"] integerValue];
+        u.pos = d[@"boardIndex"] ? [d[@"boardIndex"] integerValue] : -1;
+        u.imageURL = img(@"champions", api);
+        u.unlock = UnlockText(ref);
+        NSMutableArray *its = [NSMutableArray array];
+        for (id ik in Arr(d[@"items"])) if (Str(ik).length) [its addObject:makeItem(Str(ik))];
+        u.items = its;
+        return u;
+    };
+    NSArray *styleNames = @[@"", @"bronze", @"silver", @"gold", @"chromatic", @"chromatic", @"unique"];
+    NSArray *tierOrder = @[@"S", @"A", @"B", @"C", @"X"];
+    NSMutableArray *out = [NSMutableArray array];
+    for (id gObj in guides) {
+        NSDictionary *g = Dict(gObj);
+        if (g[@"isPublic"] && ![g[@"isPublic"] boolValue]) continue;   // bài dành cho Academy+
+        NSMutableArray *units = [NSMutableArray array];
+        for (id x in Arr(g[@"finalComp"])) { TFTMetaUnit *u = makeUnit(Dict(x)); if (u) [units addObject:u]; }
+        if (units.count < 4) continue;
+        TFTMetaComp *c = [TFTMetaComp new];
+        c.source = @"TFT Academy";
+        c.compId = [@"academy:" stringByAppendingString:Str(g[@"compSlug"]).length ? Str(g[@"compSlug"]) : Str(g[@"id"])];
+        c.name = Str(g[@"metaTitle"]).length ? Str(g[@"metaTitle"]) : Str(g[@"title"]);
+        NSString *tier = Str(g[@"tier"]);
+        c.tier = [tier isEqualToString:@"X"] ? @"C" : tier;   // X = tình huống: xếp cuối
+        c.tag = [tier isEqualToString:@"X"] ? TFTL(@"Tình huống", @"Situational") : @"";
+        NSString *style = Str(g[@"style"]);
+        NSString *lsty = style.lowercaseString;
+        if ([lsty containsString:@"reroll"]) {   // "2-Cost Reroll" → Reroll L6
+            NSInteger costN = [style integerValue];
+            c.levelling = costN >= 1 && costN <= 3 ? [NSString stringWithFormat:@"Reroll L%ld · %@", (long)(costN + 4), style] : style;
+        } else c.levelling = style;
+        c.difficulty = Str(g[@"difficulty"]);
+        c.units = units;
+        NSMutableArray *early = [NSMutableArray array];
+        for (id x in Arr(g[@"earlyComp"])) { TFTMetaUnit *u = makeUnit(Dict(x)); if (u) [early addObject:u]; }
+        c.earlyUnits = early.count ? early : nil;
+        NSMutableDictionary *lb = [NSMutableDictionary dictionary];
+        lb[@(MIN(10, MAX(7, (NSInteger)units.count)))] = units;
+        if (early.count >= 3 && early.count <= 6) lb[@(MAX(4, (NSInteger)early.count))] = early;
+        c.levelBoards = lb;
+        NSMutableArray *car = [NSMutableArray array];
+        for (id x in Arr(g[@"carousel"])) if (Str(Dict(x)[@"apiName"]).length) [car addObject:makeItem(Str(Dict(x)[@"apiName"]))];
+        c.carousel = car.count ? car : nil;
+        NSMutableArray *augs = [NSMutableArray array], *augKeys = [NSMutableArray array];
+        for (id x in Arr(g[@"augments"])) {
+            NSString *api = Str(Dict(x)[@"apiName"]);
+            if (!api.length || [Dict(x)[@"disabled"] boolValue]) continue;
+            NSString *n = Str(Dict(augRef[api])[@"name"]);
+            [augs addObject:n.length ? n : PrettyKey([api stringByReplacingOccurrencesOfString:@"DA_" withString:@""])];
+            [augKeys addObject:[api hasPrefix:@"DA_"] ? [api substringFromIndex:3] : api];
+        }
+        c.augments = augs;
+        c.augmentKeys = augKeys;
+        NSMutableArray *tips = [NSMutableArray array];
+        for (id x in Arr(g[@"tips"])) {
+            NSString *tip = Str(Dict(x)[@"tip"]);
+            if (tip.length) [tips addObject:[NSString stringWithFormat:@"%@: %@", Str(Dict(x)[@"stage"]), tip]];
+        }
+        if (Str(g[@"augmentsTip"]).length) [tips addObject:[@"Augments: " stringByAppendingString:Str(g[@"augmentsTip"])]];
+        c.tips = tips.count ? tips : nil;
+        // Tộc/hệ đang kích hoạt: đếm theo tướng trên bàn cuối.
+        NSMutableDictionary<NSString *, NSNumber *> *count = [NSMutableDictionary dictionary];
+        for (TFTMetaUnit *u in units) {
+            NSMutableSet *seen = [NSMutableSet set];
+            for (id ta in Arr(Dict(unitRef[u.key])[@"traitApiNames"])) {
+                if ([seen containsObject:Str(ta)]) continue;
+                [seen addObject:Str(ta)];
+                count[Str(ta)] = @([count[Str(ta)] integerValue] + 1);
+            }
+            for (TFTMetaItem *it in u.items) if ([it.key.lowercaseString containsString:@"emblem"]) {
+                NSString *ta = [[it.key stringByReplacingOccurrencesOfString:@"_Emblem" withString:@""] stringByReplacingOccurrencesOfString:@"Emblem" withString:@""];
+                if (traitRef[ta]) count[ta] = @([count[ta] integerValue] + 1);
+            }
+        }
+        NSMutableArray *traits = [NSMutableArray array];
+        for (NSString *ta in count) {
+            NSDictionary *tr = Dict(traitRef[ta]);
+            NSInteger n = count[ta].integerValue, styleN = 0;
+            for (id e in Arr(tr[@"effects"])) if ([Dict(e)[@"minUnits"] integerValue] <= n) styleN = MAX(styleN, [Dict(e)[@"style"] integerValue]);
+            if (styleN <= 0 || styleN >= (NSInteger)styleNames.count) continue;
+            TFTMetaTrait *t = [TFTMetaTrait new];
+            t.key = ta;
+            t.name = Str(tr[@"name"]).length ? Str(tr[@"name"]) : ta;
+            t.style = [Str(tr[@"type"]) isEqualToString:@"unique"] ? @"unique" : styleNames[styleN];
+            t.count = n;
+            t.imageURL = img(@"traits", ta);
+            [traits addObject:t];
+        }
+        c.traits = SortTraits(traits);
+        [out addObject:c];
+    }
+    [out sortUsingComparator:^NSComparisonResult(TFTMetaComp *a, TFTMetaComp *b) {
+        NSUInteger ia = [tierOrder indexOfObject:a.tier], ib = [tierOrder indexOfObject:b.tier];
+        if ([a.tag length] != [b.tag length]) return a.tag.length < b.tag.length ? NSOrderedAscending : NSOrderedDescending;
+        return ia < ib ? NSOrderedAscending : (ia > ib ? NSOrderedDescending : NSOrderedSame);
+    }];
+    return out;
 }
 
 #pragma mark lolchess.gg
@@ -1149,7 +1379,7 @@ static NSString *LcRole(NSString *r) {
         NSString *name = Str(a[@"name"]), *api = Str(a[@"apiName"]);
         if (name.length < 3) continue;
         [out addObject:@{@"name": name, @"key": [api hasPrefix:@"DA_"] ? [api substringFromIndex:3] : api,
-                         @"rarity": Str(a[@"rarity"]), @"tier": tierOf[api] ?: @"", @"api": api, @"desc": TFTFormatGameText(Str(a[@"desc"]), a) ?: @""}];
+                         @"rarity": Str(a[@"rarity"]), @"tier": _acAugTier[api] ?: (tierOf[api] ?: @""), @"api": api, @"desc": TFTFormatGameText(Str(a[@"desc"]), a) ?: @""}];
     }
     return out;
 }
@@ -1358,7 +1588,8 @@ static NSString *LcRole(NSString *r) {
     if (cached && -[cached.fetched timeIntervalSinceNow] < 6 * 3600) { done(cached); return; }
 
     // Đội tự build: giữ đúng đội của bạn (đội cuối + các cấp suy ra), mượn lịch lên cấp / roll / lõi của đội meta gần giống nhất.
-    if ([comp.source isEqualToString:@"custom"]) {
+    BOOL academy = [comp.source isEqualToString:@"TFT Academy"];
+    if ([comp.source isEqualToString:@"custom"] || academy) {
         TFTCompGuide *mine = [self fallbackGuideForComp:comp];
         if (comp.levelBoards.count) {
             NSMutableDictionary *b = [mine.boards mutableCopy] ?: [NSMutableDictionary dictionary];
@@ -1377,7 +1608,7 @@ static NSString *LcRole(NSString *r) {
                 it.name = n;
                 it.rarity = Str(a[@"rarity"]);
                 it.desc = a.count ? TFTFormatGameText(Str(a[@"desc"]), a) : @"";
-                it.tier = TFTL(@"Bạn chọn", @"Your pick");
+                it.tier = academy ? (_acAugTier[api] ?: @"TFT Academy") : TFTL(@"Bạn chọn", @"Your pick");
                 it.imageURL = api.length ? [NSString stringWithFormat:@"https://cdn.metatft.com/file/metatft/augments/%@.png", api.lowercaseString] : @"";
                 [picked addObject:it];
             }
@@ -1386,7 +1617,7 @@ static NSString *LcRole(NSString *r) {
         double sc = 0;
         TFTMetaComp *near = [self closestMetaTFTCompTo:comp score:&sc];
         if (!near || sc < 0.3) {
-            mine.note = TFTL(@"Đội tự build · hướng dẫn suy ra từ đội của bạn", @"Custom comp · guide derived from your board");
+            mine.note = academy ? [@"TFT Academy · " stringByAppendingString:comp.levelling ?: @""] : TFTL(@"Đội tự build · hướng dẫn suy ra từ đội của bạn", @"Custom comp · guide derived from your board");
             dispatch_async(dispatch_get_main_queue(), ^{ done(mine); });
             return;
         }
@@ -1395,7 +1626,8 @@ static NSString *LcRole(NSString *r) {
             if (g.rollLevel) mine.rollLevel = g.rollLevel;
             if (g.augments.count) mine.augments = picked.count ? [picked arrayByAddingObjectsFromArray:g.augments] : g.augments;
             if (g.generalAugments.count) mine.generalAugments = g.generalAugments;
-            mine.note = [NSString stringWithFormat:TFTL(@"Đội tự build · lịch lên cấp, roll, lõi theo đội gần giống: %@", @"Custom comp · levelling, roll and augments from closest comp: %@"), near.name];
+            mine.note = academy ? [NSString stringWithFormat:TFTL(@"TFT Academy · %@ · lịch lên cấp theo MetaTFT", @"TFT Academy · %@ · levelling from MetaTFT"), comp.levelling ?: @""]
+                                : [NSString stringWithFormat:TFTL(@"Đội tự build · lịch lên cấp, roll, lõi theo đội gần giống: %@", @"Custom comp · levelling, roll and augments from closest comp: %@"), near.name];
             done(mine);
         }];
         return;

@@ -9,6 +9,7 @@ typedef NS_ENUM(NSInteger, TFTAIProvider) {
     TFTAIProviderGemini = 2,
     TFTAIProviderClaude = 3,
     TFTAIProviderGrok = 4,
+    TFTAIProviderCustom = 5,   // máy chủ tương thích OpenAI do người dùng tự thêm (OpenRouter, DeepSeek, Groq, Ollama…)
 };
 
 extern NSString *const TFTAISourceChangedNotification;
@@ -22,6 +23,9 @@ extern NSString *const TFTAISourceChangedNotification;
 + (NSString *)modelFor:(TFTAIProvider)p;
 + (void)setModel:(NSString *)model for:(TFTAIProvider)p;
 + (NSArray<NSString *> *)rankedModelsFor:(TFTAIProvider)p;
+// Địa chỉ máy chủ của nguồn Tuỳ chỉnh, vd https://openrouter.ai/api/v1
++ (NSString *)customBaseURL;
++ (void)setCustomBaseURL:(NSString *)url;
 // Dòng ngắn mô tả nguồn đang dùng, ví dụ "Gemini · gemini-3-pro".
 + (NSString *)summary;
 // Đang dùng AI đám mây và đã có key.

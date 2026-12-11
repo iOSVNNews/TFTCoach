@@ -124,6 +124,17 @@ NSString *TFTLevelPrompt(TFTMetaComp *comp, TFTCompGuide *guide, NSInteger L) {
     if (cz.length) [p appendFormat:@"Đi chợ ưu tiên đồ thành phần: %@.\n", cz];
     NSArray *adv = TFTMetaAdvice(comp, guide, L, TFTGlobalInputText ?: @"");
     if (adv.count) [p appendFormat:@"Gợi ý theo meta: %@\n", [adv componentsJoinedByString:@"; "]];
+    // Mẹo của TFT Academy (tiếng Anh) cho giai đoạn đang chơi + đồ ưu tiên đi chợ.
+    NSString *round = nil;
+    NSRange rr = [TFTGlobalStateText ?: @"" rangeOfString:@"\\d-\\d" options:NSRegularExpressionSearch];
+    if (rr.location != NSNotFound) round = [TFTGlobalStateText substringWithRange:rr];
+    NSString *tip = round ? [comp tipForRound:round] : comp.tips.firstObject;
+    if (tip.length) [p appendFormat:@"Mẹo TFT Academy (tiếng Anh, hãy dịch ý): %@\n", tip];
+    if (comp.carousel.count) {
+        NSMutableArray *cz2 = [NSMutableArray array];
+        for (TFTMetaItem *it in comp.carousel) [cz2 addObject:it.name];
+        [p appendFormat:@"TFT Academy ưu tiên đi chợ: %@.\n", [cz2 componentsJoinedByString:@", "]];
+    }
     [p appendString:TFTL(@"Chỉ đề xuất tướng thuộc đội meta trên. Hướng dẫn ngắn gọn cách đánh ở cấp này: giữ vàng hay roll, ưu tiên mua tướng nào, ghép đồ cho ai, xếp ai hàng trước.",
                          @"Only suggest units from the meta comp above. Answer in English. Briefly explain how to play at this level: save or roll, which units to buy, who gets items, who goes in the frontline.")];
     return p;
@@ -183,6 +194,11 @@ BOOL TFTIsCarouselRound(NSString *round) {
 }
 
 NSString *TFTCarouselItemsLine(TFTMetaComp *comp, NSUInteger maxN) {
+    if (comp.carousel.count) {   // TFT Academy có sẵn thứ tự đồ ưu tiên ở vòng đi chợ
+        NSMutableArray *n = [NSMutableArray array];
+        for (TFTMetaItem *it in comp.carousel) { if (n.count < maxN && it.name.length) [n addObject:it.name]; }
+        if (n.count) return [n componentsJoinedByString:@" › "];
+    }
     NSArray *picks = TFTCarouselPriority(comp);
     NSMutableArray *n = [NSMutableArray array];
     for (NSUInteger i = 0; i < MIN(maxN, picks.count); i++) {

@@ -13,6 +13,7 @@ static NSString *ProvKey(TFTAIProvider p) {
         case TFTAIProviderGemini: return @"gemini";
         case TFTAIProviderClaude: return @"claude";
         case TFTAIProviderGrok: return @"grok";
+        case TFTAIProviderCustom: return @"custom";
         default: return @"local";
     }
 }
@@ -149,6 +150,12 @@ static void SendJSON(NSString *method, NSString *url, NSDictionary *headers, NSD
 }
 
 static NSString *OpenAIBase(TFTAIProvider p) {
+    if (p == TFTAIProviderCustom) {
+        NSString *b = [TFTCloudAI customBaseURL];
+        while ([b hasSuffix:@"/"]) b = [b substringToIndex:b.length - 1];
+        if ([b hasSuffix:@"/chat/completions"]) b = [b substringToIndex:b.length - 17];
+        return b;
+    }
     return p == TFTAIProviderGrok ? @"https://api.x.ai/v1" : @"https://api.openai.com/v1";
 }
 
@@ -156,11 +163,13 @@ static NSString *Enc(NSString *s) {
     return [s stringByAddingPercentEncodingWithAllowedCharacters:NSCharacterSet.URLQueryAllowedCharacterSet] ?: s;
 }
 
+static void ProbeModels(TFTAIProvider p, NSString *key, NSArray *models, void (^done)(NSArray *usable, NSString *lastErr));
+
 @implementation TFTCloudAI
 
 + (TFTAIProvider)provider {
     NSInteger p = [NSUserDefaults.standardUserDefaults integerForKey:@"aiProvider"];
-    return (p >= 0 && p <= 4) ? (TFTAIProvider)p : TFTAIProviderLocal;
+    return (p >= 0 && p <= 5) ? (TFTAIProvider)p : TFTAIProviderLocal;
 }
 
 + (void)setProvider:(TFTAIProvider)p {
@@ -174,6 +183,7 @@ static NSString *Enc(NSString *s) {
         case TFTAIProviderGemini: return @"Gemini (Google)";
         case TFTAIProviderClaude: return @"Claude (Anthropic)";
         case TFTAIProviderGrok: return @"Grok (xAI)";
+        case TFTAIProviderCustom: return TFTL(@"Tuỳ chỉnh (máy chủ riêng)", @"Custom (own server)");
         default: return TFTL(@"AI có sẵn trong máy", @"Built-in AI");
     }
 }
@@ -195,8 +205,14 @@ static NSString *Enc(NSString *s) {
     return a ?: @[];
 }
 
++ (NSString *)customBaseURL { return [NSUserDefaults.standardUserDefaults stringForKey:@"aiCustomBase"] ?: @""; }
++ (void)setCustomBaseURL:(NSString *)url {
+    [NSUserDefaults.standardUserDefaults setObject:[url stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"" forKey:@"aiCustomBase"];
+}
+
 + (BOOL)active {
     TFTAIProvider p = [self provider];
+    if (p == TFTAIProviderCustom) return [self customBaseURL].length > 0 && [self modelFor:p].length > 0;
     return p != TFTAIProviderLocal && [self keyFor:p].length > 0;
 }
 
@@ -204,14 +220,16 @@ static NSString *Enc(NSString *s) {
     TFTAIProvider p = [self provider];
     if (p == TFTAIProviderLocal) return [self nameFor:p];
     NSString *name = [[self nameFor:p] componentsSeparatedByString:@" ("].firstObject;
-    if (![self keyFor:p].length) return [NSString stringWithFormat:TFTL(@"%@ · chưa có API key", @"%@ · no API key"), name];
+    if (p == TFTAIProviderCustom && ![self customBaseURL].length) return [NSString stringWithFormat:TFTL(@"%@ · chưa có địa chỉ máy chủ", @"%@ · no server URL"), name];
+    if (p != TFTAIProviderCustom && ![self keyFor:p].length) return [NSString stringWithFormat:TFTL(@"%@ · chưa có API key", @"%@ · no API key"), name];
     NSString *m = [self modelFor:p];
     return m.length ? [NSString stringWithFormat:@"%@ · %@", name, m] : name;
 }
 
 + (void)fetchModelsFor:(TFTAIProvider)p key:(NSString *)key completion:(void (^)(NSArray<NSString *> *, NSString *))done {
-    key = [key stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
-    if (!key.length) { done(nil, TFTL(@"Chưa nhập API key.", @"Enter an API key first.")); return; }
+    key = [key stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet] ?: @"";
+    if (!key.length && p != TFTAIProviderCustom) { done(nil, TFTL(@"Chưa nhập API key.", @"Enter an API key first.")); return; }
+    if (p == TFTAIProviderCustom && ![self customBaseURL].length) { done(nil, TFTL(@"Chưa nhập địa chỉ máy chủ.", @"Enter the server URL first.")); return; }
     NSString *url; NSDictionary *h;
     switch (p) {
         case TFTAIProviderGemini:
@@ -222,8 +240,9 @@ static NSString *Enc(NSString *s) {
             h = @{@"x-api-key": key, @"anthropic-version": @"2023-06-01"}; break;
         case TFTAIProviderOpenAI:
         case TFTAIProviderGrok:
+        case TFTAIProviderCustom:
             url = [OpenAIBase(p) stringByAppendingString:@"/models"];
-            h = @{@"Authorization": [@"Bearer " stringByAppendingString:key]}; break;
+            h = key.length ? @{@"Authorization": [@"Bearer " stringByAppendingString:key]} : @{}; break;
         default: done(@[], nil); return;
     }
     SendJSON(@"GET", url, h, nil, ^(NSInteger status, id json, NSString *err) {
@@ -243,19 +262,77 @@ static NSString *Enc(NSString *s) {
                 if (n) [names addObject:n];
             } else if (m[@"id"]) [names addObject:m[@"id"]];
         }
-        NSArray *ranked = RankModels(p, names);
-        if (!ranked.count) { done(nil, TFTL(@"Tài khoản này chưa có model chat nào dùng được.", @"This account has no usable chat model.")); return; }
-        [TFTCloudAI setKey:key for:p];
-        [NSUserDefaults.standardUserDefaults setObject:ranked forKey:[@"aiModels_" stringByAppendingString:ProvKey(p)]];
-        // Mặc định: model cao nhất. Giữ lựa chọn tay nếu model đó vẫn còn.
-        NSString *cur = [TFTCloudAI modelFor:p];
-        BOOL manual = [NSUserDefaults.standardUserDefaults boolForKey:[@"aiModelManual_" stringByAppendingString:ProvKey(p)]];
-        if (!(manual && cur && [ranked containsObject:cur])) {
-            [NSUserDefaults.standardUserDefaults setBool:NO forKey:[@"aiModelManual_" stringByAppendingString:ProvKey(p)]];
-            [TFTCloudAI setModel:ranked.firstObject for:p];
-        }
-        done(ranked, nil);
+        NSArray *all = RankModels(p, names);
+        if (!all.count) { done(nil, TFTL(@"Tài khoản này chưa có model chat nào dùng được.", @"This account has no usable chat model.")); return; }
+        // Thử nhanh từng model (vài token): chỉ giữ model tài khoản / API này dùng được thật.
+        ProbeModels(p, key, [all subarrayWithRange:NSMakeRange(0, MIN(all.count, 14))], ^(NSArray *ranked, NSString *lastErr) {
+            if (!ranked.count) {
+                done(nil, [TFTL(@"Key đúng nhưng chưa dùng được model nào (hết hạn mức, chưa nạp tiền hoặc chưa được cấp quyền). ", @"Key works but no model is usable (no quota/credit or no access). ") stringByAppendingString:lastErr ?: @""]);
+                return;
+            }
+            [TFTCloudAI setKey:key for:p];
+            [NSUserDefaults.standardUserDefaults setObject:ranked forKey:[@"aiModels_" stringByAppendingString:ProvKey(p)]];
+            // Mặc định: model cao nhất dùng được. Giữ lựa chọn tay nếu model đó vẫn dùng được.
+            NSString *cur = [TFTCloudAI modelFor:p];
+            BOOL manual = [NSUserDefaults.standardUserDefaults boolForKey:[@"aiModelManual_" stringByAppendingString:ProvKey(p)]];
+            if (!(manual && cur && [ranked containsObject:cur])) {
+                [NSUserDefaults.standardUserDefaults setBool:NO forKey:[@"aiModelManual_" stringByAppendingString:ProvKey(p)]];
+                [TFTCloudAI setModel:ranked.firstObject for:p];
+            }
+            done(ranked, nil);
+        });
     });
+}
+
+// Lỗi cho thấy tài khoản không dùng được model này (khác lỗi tạm thời như mạng chập chờn).
+static BOOL ModelUnavailable(NSInteger status, NSString *err) {
+    NSString *e = err.lowercaseString ?: @"";
+    if (status == 401 || status == 403 || status == 404) return YES;
+    if (status == 400) return Has(e, @"model") || Has(e, @"not supported") || Has(e, @"does not exist") || Has(e, @"not found") || Has(e, @"access");
+    if (status == 402) return YES;   // hết tiền
+    if (status == 429) return Has(e, @"limit: 0") || Has(e, @"insufficient_quota") || Has(e, @"free_tier") || Has(e, @"exceeded your current quota") || Has(e, @"credit");
+    return NO;
+}
+
+static void ProbeModels(TFTAIProvider p, NSString *key, NSArray *models, void (^done)(NSArray *usable, NSString *lastErr)) {
+    dispatch_group_t g = dispatch_group_create();
+    NSMutableDictionary *ok = [NSMutableDictionary dictionary];
+    __block NSString *lastErr = nil;
+    for (NSString *model in models) {
+        NSString *url; NSDictionary *h; NSDictionary *body;
+        if (p == TFTAIProviderGemini) {
+            url = [NSString stringWithFormat:@"https://generativelanguage.googleapis.com/v1beta/models/%@:generateContent?key=%@", model, Enc(key)];
+            h = @{};
+            body = @{@"contents": @[@{@"role": @"user", @"parts": @[@{@"text": @"hi"}]}], @"generationConfig": @{@"maxOutputTokens": @16}};
+        } else if (p == TFTAIProviderClaude) {
+            url = @"https://api.anthropic.com/v1/messages";
+            h = @{@"x-api-key": key, @"anthropic-version": @"2023-06-01"};
+            body = @{@"model": model, @"max_tokens": @1, @"messages": @[@{@"role": @"user", @"content": @"hi"}]};
+        } else {
+            url = [OpenAIBase(p) stringByAppendingString:@"/chat/completions"];
+            h = key.length ? @{@"Authorization": [@"Bearer " stringByAppendingString:key]} : @{};
+            body = p == TFTAIProviderOpenAI ? @{@"model": model, @"max_completion_tokens": @16, @"messages": @[@{@"role": @"user", @"content": @"hi"}]}
+                                            : @{@"model": model, @"max_tokens": @8, @"messages": @[@{@"role": @"user", @"content": @"hi"}]};
+        }
+        dispatch_group_enter(g);
+        SendJSON(@"POST", url, h, body, ^(NSInteger status, id json, NSString *err) {
+            if (!err || !ModelUnavailable(status, err)) ok[model] = @YES;   // lỗi tạm thời: vẫn giữ
+            else lastErr = err;
+            dispatch_group_leave(g);
+        });
+    }
+    dispatch_group_notify(g, dispatch_get_main_queue(), ^{
+        NSMutableArray *usable = [NSMutableArray array];
+        for (NSString *m in models) if (ok[m]) [usable addObject:m];
+        done(usable, lastErr);
+    });
+}
+
+// Model vừa báo không dùng được: bỏ khỏi danh sách đã lưu.
+static void ForgetModel(TFTAIProvider p, NSString *model) {
+    NSMutableArray *a = [[TFTCloudAI rankedModelsFor:p] mutableCopy];
+    [a removeObject:model];
+    [NSUserDefaults.standardUserDefaults setObject:a forKey:[@"aiModels_" stringByAppendingString:ProvKey(p)]];
 }
 
 static NSString *TextFromResponse(TFTAIProvider p, id json) {
@@ -306,7 +383,7 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
                   @"messages": @[@{@"role": @"user", @"content": prompt}]} mutableCopy];
     } else {
         url = [OpenAIBase(p) stringByAppendingString:@"/chat/completions"];
-        h = @{@"Authorization": [@"Bearer " stringByAppendingString:key]};
+        h = key.length ? @{@"Authorization": [@"Bearer " stringByAppendingString:key]} : @{};
         body = [@{@"model": model,
                   @"messages": @[@{@"role": @"system", @"content": system}, @{@"role": @"user", @"content": prompt}]} mutableCopy];
         if (p == TFTAIProviderOpenAI) {
@@ -314,7 +391,7 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
             NSString *m = model.lowercaseString;
             // Model suy luận: nghĩ ít để trả lời nhanh trên HUD.
             if (extras && ([m hasPrefix:@"gpt-5"] || [m hasPrefix:@"o3"] || [m hasPrefix:@"o4"] || [m hasPrefix:@"o1"])) body[@"reasoning_effort"] = @"low";
-        } else body[@"max_tokens"] = @4000;
+        } else body[@"max_tokens"] = p == TFTAIProviderCustom ? @1500 : @4000;
     }
     SendJSON(@"POST", url, h, body, ^(NSInteger status, id json, NSString *err) {
         if (!err) {
@@ -325,6 +402,7 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
         if (extras && status == 400 && (Has(err.lowercaseString, @"reasoning") || Has(err.lowercaseString, @"unsupported"))) {
             Attempt(p, key, models, idx, NO, system, prompt, done); return;
         }
+        if (ModelUnavailable(status, err)) ForgetModel(p, model);
         if (ModelError(status, err) && idx + 1 < models.count && idx < 4) {
             Attempt(p, key, models, idx + 1, YES, system, prompt, done); return;
         }
@@ -336,7 +414,8 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
 + (void)generateSystem:(NSString *)system prompt:(NSString *)prompt completion:(void (^)(NSString *, NSString *))done {
     TFTAIProvider p = [self provider];
     NSString *key = [self keyFor:p];
-    if (p == TFTAIProviderLocal || !key.length) { done(nil, TFTL(@"Chưa có API key. Vào “Nguồn AI” để nhập.", @"No API key. Open “AI source” to add one.")); return; }
+    if (p == TFTAIProviderLocal || (!key.length && p != TFTAIProviderCustom) || ![self active]) { done(nil, TFTL(@"Chưa cài nguồn AI. Vào “Nguồn AI” để nhập.", @"AI source not set up. Open “AI source”.")); return; }
+    key = key ?: @"";
     NSString *model = [self modelFor:p];
     NSMutableArray *models = [NSMutableArray array];
     if (model.length) [models addObject:model];
@@ -364,7 +443,9 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
     UITextField *_keyField;
     UIButton *_checkButton, *_modelButton, *_getKeyButton, *_testButton, *_clearButton, *_pasteButton;
     UILabel *_status;
-    UIStackView *_cloudBox;
+    UIStackView *_cloudBox, *_customBox;
+    UITextField *_baseField, *_modelField;
+    UIButton *_presetButton;
 }
 
 - (UIButton *)button:(NSString *)title icon:(NSString *)icon filled:(BOOL)filled action:(SEL)sel {
@@ -382,6 +463,18 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
     UIButton *b = [UIButton buttonWithConfiguration:c primaryAction:nil];
     if (sel) [b addTarget:self action:sel forControlEvents:UIControlEventTouchUpInside];
     return b;
+}
+
+- (UITextField *)field:(NSString *)placeholder {
+    UITextField *f = [UITextField new];
+    f.borderStyle = UITextBorderStyleRoundedRect;
+    f.font = TFTRoundedFont(18, UIFontWeightRegular);
+    f.autocorrectionType = UITextAutocorrectionTypeNo;
+    f.autocapitalizationType = UITextAutocapitalizationTypeNone;
+    f.clearButtonMode = UITextFieldViewModeWhileEditing;
+    f.placeholder = placeholder;
+    [f.heightAnchor constraintEqualToConstant:50].active = YES;
+    return f;
 }
 
 - (UILabel *)label:(CGFloat)size {
@@ -418,8 +511,8 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
         [st.trailingAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.trailingAnchor constant:-16],
     ]];
 
-    _seg = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Có sẵn", @"Built-in"), @"GPT", @"Gemini", @"Claude", @"Grok"]];
-    [_seg setTitleTextAttributes:@{NSFontAttributeName: TFTRoundedFont(17, UIFontWeightSemibold)} forState:UIControlStateNormal];
+    _seg = [[UISegmentedControl alloc] initWithItems:@[TFTL(@"Có sẵn", @"Built-in"), @"GPT", @"Gemini", @"Claude", @"Grok", TFTL(@"Khác", @"Other")]];
+    [_seg setTitleTextAttributes:@{NSFontAttributeName: TFTRoundedFont(15, UIFontWeightSemibold)} forState:UIControlStateNormal];
     [_seg.heightAnchor constraintEqualToConstant:50].active = YES;
     _seg.selectedSegmentIndex = [TFTCloudAI provider];
     [_seg addTarget:self action:@selector(segChanged) forControlEvents:UIControlEventValueChanged];
@@ -433,6 +526,36 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
     _cloudBox.axis = UILayoutConstraintAxisVertical;
     _cloudBox.spacing = 12;
     [st addArrangedSubview:_cloudBox];
+
+    // Nguồn Tuỳ chỉnh: địa chỉ máy chủ tương thích OpenAI + tên model.
+    _customBox = [UIStackView new];
+    _customBox.axis = UILayoutConstraintAxisVertical;
+    _customBox.spacing = 10;
+    _baseField = [self field:TFTL(@"Địa chỉ máy chủ, vd https://openrouter.ai/api/v1", @"Server URL, e.g. https://openrouter.ai/api/v1")];
+    _baseField.keyboardType = UIKeyboardTypeURL;
+    [_customBox addArrangedSubview:_baseField];
+    _presetButton = [self button:TFTL(@"Chọn nhanh: OpenRouter, DeepSeek, Groq…", @"Presets: OpenRouter, DeepSeek, Groq…") icon:@"list.bullet" filled:NO action:nil];
+    _presetButton.showsMenuAsPrimaryAction = YES;
+    NSArray *presets = @[@[@"OpenRouter", @"https://openrouter.ai/api/v1"], @[@"DeepSeek", @"https://api.deepseek.com/v1"],
+                         @[@"Groq", @"https://api.groq.com/openai/v1"], @[@"Mistral", @"https://api.mistral.ai/v1"],
+                         @[@"Together AI", @"https://api.together.xyz/v1"], @[@"Qwen (Alibaba)", @"https://dashscope-intl.aliyuncs.com/compatible-mode/v1"],
+                         @[@"Kimi (Moonshot)", @"https://api.moonshot.ai/v1"], @[@"Ollama (máy tính cùng Wi-Fi)", @"http://192.168.1.10:11434/v1"],
+                         @[@"LM Studio (máy tính cùng Wi-Fi)", @"http://192.168.1.10:1234/v1"]];
+    NSMutableArray *pa = [NSMutableArray array];
+    __weak typeof(self) weakP = self;
+    for (NSArray *pr in presets) {
+        [pa addObject:[UIAction actionWithTitle:pr[0] image:nil identifier:nil handler:^(UIAction *x) {
+            typeof(self) me = weakP;
+            me->_baseField.text = pr[1];
+            [TFTCloudAI setCustomBaseURL:pr[1]];
+            me->_status.text = [pr[1] hasPrefix:@"http://192"] ? TFTL(@"Sửa 192.168.1.10 thành địa chỉ IP máy tính đang chạy AI.", @"Replace 192.168.1.10 with your computer's IP.") : @"";
+        }]];
+    }
+    _presetButton.menu = [UIMenu menuWithTitle:@"" children:pa];
+    [_customBox addArrangedSubview:_presetButton];
+    _modelField = [self field:TFTL(@"Tên model (để trống: tự chọn model cao nhất)", @"Model name (empty: pick the best)")];
+    [_customBox addArrangedSubview:_modelField];
+    [_cloudBox addArrangedSubview:_customBox];
 
     _keyField = [UITextField new];
     _keyField.secureTextEntry = YES;
@@ -509,11 +632,17 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
         case TFTAIProviderGrok:
             _info.text = TFTL(@"Lấy key ở console.x.ai › API Keys (cần nạp tiền vào tài khoản API).",
                               @"Get a key at console.x.ai › API Keys (needs API credit)."); break;
+        case TFTAIProviderCustom:
+            _info.text = TFTL(@"Thêm AI của riêng bạn: mọi dịch vụ hỗ trợ chuẩn OpenAI (OpenRouter, DeepSeek, Groq, Mistral, Qwen, Kimi…) hoặc máy chủ AI tự chạy (Ollama, LM Studio). Nhập địa chỉ, key (nếu có) và tên model.",
+                              @"Add your own AI: any OpenAI-compatible service (OpenRouter, DeepSeek, Groq, Mistral, Qwen, Kimi…) or a self-hosted server (Ollama, LM Studio). Enter the URL, key (if any) and model."); break;
     }
+    _customBox.hidden = (p != TFTAIProviderCustom);
+    if (p == TFTAIProviderCustom) { _baseField.text = [TFTCloudAI customBaseURL]; _modelField.text = [TFTCloudAI modelFor:p] ?: @""; }
+    _getKeyButton.hidden = (p == TFTAIProviderCustom);
     if (p == TFTAIProviderLocal) return;
     NSString *key = [TFTCloudAI keyFor:p];
     _keyField.text = key ?: @"";
-    _keyField.placeholder = TFTL(@"Dán API key vào đây", @"Paste API key here");
+    _keyField.placeholder = p == TFTAIProviderCustom ? TFTL(@"API key (bỏ trống nếu máy chủ không cần)", @"API key (leave empty if not needed)") : TFTL(@"Dán API key vào đây", @"Paste API key here");
     NSArray *ranked = [TFTCloudAI rankedModelsFor:p];
     NSString *cur = [TFTCloudAI modelFor:p];
     UIButtonConfiguration *c = _modelButton.configuration;
@@ -541,8 +670,8 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
         _modelButton.enabled = YES;
     }
     _modelButton.configuration = c;
-    _testButton.enabled = key.length > 0;
-    _clearButton.enabled = key.length > 0;
+    _testButton.enabled = key.length > 0 || (p == TFTAIProviderCustom && [TFTCloudAI active]);
+    _clearButton.enabled = key.length > 0 || p == TFTAIProviderCustom;
 }
 
 - (void)pasteKey {
@@ -568,17 +697,35 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
     _status.text = TFTL(@"Đang kiểm tra key và lấy danh sách model…", @"Checking key and listing models…");
     _checkButton.enabled = NO;
     __weak typeof(self) weakSelf = self;
+    NSString *typedModel = [_modelField.text stringByTrimmingCharactersInSet:NSCharacterSet.whitespaceAndNewlineCharacterSet];
+    if (p == TFTAIProviderCustom) {
+        [_baseField resignFirstResponder]; [_modelField resignFirstResponder];
+        [TFTCloudAI setCustomBaseURL:_baseField.text];
+        if (typedModel.length) {   // người dùng ghi sẵn tên model: dùng luôn model đó
+            [TFTCloudAI setKey:_keyField.text for:p];
+            [TFTCloudAI setModel:typedModel for:p];
+            [NSUserDefaults.standardUserDefaults setBool:YES forKey:@"aiModelManual_custom"];
+        }
+    }
     [TFTCloudAI fetchModelsFor:p key:_keyField.text completion:^(NSArray *ranked, NSString *error) {
         typeof(self) me = weakSelf;
         if (!me) return;
         me->_checkButton.enabled = YES;
+        if (error && p == TFTAIProviderCustom && typedModel.length) {   // máy chủ không có danh sách model: vẫn dùng tên đã nhập
+            [TFTCloudAI setProvider:p];
+            me->_status.textColor = UIColor.labelColor;
+            me->_status.text = [NSString stringWithFormat:TFTL(@"Máy chủ không trả danh sách model. Sẽ dùng model bạn nhập: %@. Bấm “Thử AI” để kiểm tra.", @"Server has no model list. Using your model: %@. Tap “Test AI” to check."), typedModel];
+            [me refresh];
+            return;
+        }
         if (error) {
             me->_status.textColor = UIColor.systemRedColor;
             me->_status.text = [TFTL(@"❌ ", @"❌ ") stringByAppendingString:error];
         } else {
             [TFTCloudAI setProvider:p];
+            if (p == TFTAIProviderCustom && typedModel.length) [TFTCloudAI setModel:typedModel for:p];
             me->_status.textColor = UIColor.systemGreenColor;
-            me->_status.text = [NSString stringWithFormat:TFTL(@"✅ Key dùng được. Tài khoản có %lu model, đang dùng: %@", @"✅ Key works. %lu models available, using: %@"),
+            me->_status.text = [NSString stringWithFormat:TFTL(@"✅ Dùng được. Tài khoản dùng được %lu model (đã ẩn model không có quyền), đang dùng: %@", @"✅ Works. %lu usable models (others hidden), using: %@"),
                                 (unsigned long)ranked.count, [TFTCloudAI modelFor:p]];
         }
         [me refresh];
@@ -610,6 +757,7 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
 - (void)clearKey {
     TFTAIProvider p = [self shown];
     [TFTCloudAI setKey:nil for:p];
+    if (p == TFTAIProviderCustom) { [TFTCloudAI setCustomBaseURL:@""]; [NSUserDefaults.standardUserDefaults setBool:NO forKey:@"aiModelManual_custom"]; }
     [NSUserDefaults.standardUserDefaults removeObjectForKey:[@"aiModels_" stringByAppendingString:ProvKey(p)]];
     [TFTCloudAI setModel:nil for:p];
     _status.textColor = UIColor.labelColor;
