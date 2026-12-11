@@ -1719,13 +1719,16 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
         total += w;
         [rows addObject:@[o[1], @(w)]];
     }
+    (void)total;
     [rows sortUsingComparator:^NSComparisonResult(NSArray *a, NSArray *b) { return [b[1] compare:a[1]]; }];
+    // Gọn: chỉ người có khả năng gặp ≥ 50% (người vừa gặp thấp nên không hiện), tối đa 4 người.
     NSMutableArray *parts = [NSMutableArray array];
     for (NSArray *r in rows) {
-        if (parts.count >= 4) break;
-        [parts addObject:[NSString stringWithFormat:@"top %@ ~%.0f%%", r[0], 100.0 * [r[1] doubleValue] / total]];
+        double pct = 100.0 * [r[1] doubleValue] * 0.95;   // tối đa 95%: không bao giờ chắc chắn
+        if (pct < 50 || parts.count >= 4) continue;
+        [parts addObject:[NSString stringWithFormat:@"Top %@ %.0f%%", r[0], pct]];
     }
-    return [NSString stringWithFormat:TFTL(@"⚔ Sắp gặp: %@", @"⚔ Next: %@"), [parts componentsJoinedByString:@" · "]];
+    return parts.count ? [parts componentsJoinedByString:@" · "] : nil;
 }
 
 // Màn "Chọn Một" trang bị (Tạo Tác, Ánh Sáng, rương đồ, đồ thường): dò tên, xếp hạng theo đội đang theo.
@@ -1896,9 +1899,8 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
 // Tỉ lệ thắng của bạn trong ván đang chơi.
 - (NSString *)gameWinLine {
     NSInteger n = _gameWins + _gameLosses;
-    if (!n) return TFTL(@"Tỉ lệ thắng: chưa có vòng đấu nào", @"Win rate: no fights yet");
-    return [NSString stringWithFormat:TFTL(@"🏆 Tỉ lệ thắng của bạn: %ld thắng – %ld thua (%.0f%%)", @"🏆 Your win rate: %ldW – %ldL (%.0f%%)"),
-            (long)_gameWins, (long)_gameLosses, 100.0 * _gameWins / n];
+    if (!n) return TFTL(@"🏆 TL —", @"🏆 WR —");
+    return [NSString stringWithFormat:TFTL(@"🏆 TL %.0f%%", @"🏆 WR %.0f%%"), 100.0 * _gameWins / n];
 }
 
 // "Ván này 3T–2B (60%) · 12 trận: hạng TB 4.1 · Top4 58% · Top1 2"
@@ -2069,7 +2071,7 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
     m.alive = _players.count;
     m.hp = [self myHP];
     NSString *opp = [self nextOpponentLine];
-    if (opp) m.footer = m.footer.length ? [NSString stringWithFormat:@"%@\n%@", opp, m.footer] : opp;
+    if (opp) m.footer = [NSString stringWithFormat:@"%@ · ⚔ %@", m.footer ?: @"", opp];   // "🏆 TL 70% · ⚔ Top 4 90% · Top 7 50%"
     NSString *inc = [self incomeLine];
     NSString *shopLine = [self shopAdviceLine];
     if (shopLine) [shortAdv insertObject:shopLine atIndex:0];
