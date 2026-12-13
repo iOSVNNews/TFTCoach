@@ -1,6 +1,7 @@
 // Đội hình meta tự cập nhật từ lolchess.gg/meta và metatft.com/comps.
 #import <Foundation/Foundation.h>
 #import "tft_comp_advisor.h"
+#import "tft_reference_state.h"
 
 NS_ASSUME_NONNULL_BEGIN
 
@@ -104,6 +105,11 @@ NSString *TFTLocalizedTip(NSString *tip);
 - (void)refreshWithCompletion:(nullable void (^)(BOOL ok, NSString *message))completion;
 - (nullable TFTMetaComp *)compWithId:(NSString *)compId;
 - (NSString *)updatedAgoText;
+// Library display only. An older cache may have no per-source timestamp.
+- (nullable NSDate *)referenceDateForSource:(NSString *)source;
+- (TFTReferenceAge)referenceAgeForSource:(NSString *)source;
+- (BOOL)referenceRefreshFailedForSource:(NSString *)source;
+- (NSString *)referencePatchForSource:(NSString *)source;
 // Tải hướng dẫn theo cấp cho một đội (có bộ nhớ đệm). Luôn gọi done trên main thread, kể cả khi lỗi (trả bản ước lượng).
 - (void)loadGuideForComp:(TFTMetaComp *)comp done:(void (^)(TFTCompGuide *guide))done;
 // Bản ước lượng tức thì (không cần mạng) từ đội cuối.
