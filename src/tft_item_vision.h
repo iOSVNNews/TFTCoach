@@ -11,6 +11,8 @@ NS_ASSUME_NONNULL_BEGIN
 @property (nonatomic, readonly) BOOL ready;
 // Ảnh hàng đồ (vùng x 0.050–0.155, y từ trên 0.10–0.74 của màn hình). Trả về các món nhận ra: @[@{item, group, col, row}]
 - (NSArray<NSDictionary *> *)recognizeBench:(UIImage *)bench;
+// Giải mã JPEG và nhận diện trên hàng đợi nền (không chặn Main Thread).
+- (void)recognizeBenchData:(NSData *)jpegData completion:(void (^)(NSArray<NSDictionary *> *items))done;
 @end
 
 NS_ASSUME_NONNULL_END

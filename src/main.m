@@ -335,6 +335,7 @@ static NSString *SummaryFromJSON(NSDictionary *d) {
     CFAbsoluteTime _tlAt;
     NSArray<NSDictionary *> *_bench;          // trang bị nhận ra ở hàng đồ: @{item, group}
     NSString *_benchCand; int _benchHits;
+    NSUInteger _benchSeq;
     CFAbsoluteTime _itemOfferAt;
     NSInteger _shopMiss;
     NSInteger _xpCur, _xpNeed;
@@ -1599,7 +1600,7 @@ static bool OnPiece(const char *utf8, void *user) {
         _streak = 0;
         _lastIncome = 0; _lastIncomeRound = nil; _awaitIncome = NO;
         _myScore = 0; [_oppScore removeAllObjects]; _tlMode = nil; _tlTarget = nil;
-        _bench = nil; _benchCand = nil;
+        _bench = nil; _benchCand = nil; _benchHits = 0; _benchSeq++;
         _liveShop = nil;
         [_oppHistory removeAllObjects];
         _oppRound = nil;
@@ -1661,7 +1662,7 @@ static bool OnPiece(const char *utf8, void *user) {
     CFAbsoluteTime tnow = CFAbsoluteTimeGetCurrent();
     // Làm mới HUD khi có thay đổi, và trong trận ít nhất mỗi 1.5 giây (hạng, máu, thẻ lõi, đối thủ).
     if (changedPanel) _lastHUDRefresh = tnow;
-    else if (nowIn != _wasInMatch || [st[@"changed"] boolValue] || (nowIn && tnow - _lastHUDRefresh > 2.5)) { _lastHUDRefresh = tnow; [self refreshHUDFromState]; }
+    else if (nowIn != _wasInMatch || [st[@"changed"] boolValue] || (nowIn && tnow - _lastHUDRefresh > 1.5)) { _lastHUDRefresh = tnow; [self refreshHUDFromState]; }
     _wasInMatch = nowIn;
     // Vừa bắt đầu Live trong app → tự bật HUD nổi để khi sang game vẫn thấy hướng dẫn.
     if (!_pip.isActive && !_autoPiPTried && UIApplication.sharedApplication.applicationState == UIApplicationStateActive) {
@@ -1778,13 +1779,14 @@ static NSInteger EditDistance(NSString *a, NSString *b) {
     return out;
 }
 
-// So tên đọc được với tên chuẩn: khớp hẳn, sai ít ký tự (tỉ lệ theo độ dài), hoặc một bên chứa bên kia.
+// So tên đọc được với tên chuẩn: khớp hẳn (kể cả tên 2 chữ như Vi), sai ít ký tự, hoặc một bên chứa bên kia.
 static BOOL FuzzyName(NSString *t, NSString *n) {
-    if (t.length < 3 || n.length < 3) return NO;
+    if (!t.length || !n.length) return NO;
     if ([t isEqualToString:n]) return YES;
+    if (t.length < 3 || n.length < 3) return NO;
     NSUInteger m = MIN(t.length, n.length);
     if (m >= 6 && ([t containsString:n] || [n containsString:t]) && (double)m / MAX(t.length, n.length) >= 0.7) return YES;
-    NSInteger allow = m >= 12 ? 2 : (m >= 6 ? 1 : 0);
+    NSInteger allow = m >= 12 ? 2 : (m >= 5 ? 1 : 0);
     return allow > 0 && EditDistance(t, n) <= allow;
 }
 
@@ -1905,19 +1907,35 @@ static BOOL FuzzyName(NSString *t, NSString *n) {
     return [parts componentsJoinedByString:@" · "];
 }
 
-// Hàng đồ bên trái: nhận diện bằng hình (so với icon MetaTFT). Nhận khi 2 lần liên tiếp giống nhau.
+// Hàng đồ bên trái: nhận diện bằng hình ở luồng nền (so với icon MetaTFT). Nhận khi 2 lần liên tiếp giống nhau.
 - (void)readBenchImage:(NSString *)b64 {
     TFTItemVision *v = TFTItemVision.shared;
     if (!v.ready) { [TFTMetaStore.shared ensureLookup:^{ [v prepare]; }]; return; }
     NSData *d = [[NSData alloc] initWithBase64EncodedString:b64 options:0];
-    UIImage *img = d ? [UIImage imageWithData:d] : nil;
-    if (!img) return;
-    NSArray *found = [v recognizeBench:img];
-    NSMutableArray *names = [NSMutableArray array];
-    for (NSDictionary *f in found) [names addObject:[f[@"item"] name]];
-    NSString *sig = [names componentsJoinedByString:@"|"];
-    if ([sig isEqualToString:_benchCand]) { if (++_benchHits >= 2) _bench = found; }
-    else { _benchCand = sig; _benchHits = 1; }
+    if (!d.length) return;
+    NSUInteger seq = ++_benchSeq;
+    __weak typeof(self) weakSelf = self;
+    [v recognizeBenchData:d completion:^(NSArray<NSDictionary *> *found) {
+        typeof(self) me = weakSelf;
+        if (!me || seq != me->_benchSeq) return;
+        NSMutableArray *names = [NSMutableArray array];
+        for (NSDictionary *f in found) [names addObject:[f[@"item"] name]];
+        NSString *sig = [names componentsJoinedByString:@"|"];
+        if ([sig isEqualToString:me->_benchCand]) {
+            NSMutableArray *oldNames = [NSMutableArray array];
+            for (NSDictionary *b in me->_bench) {
+                NSString *nm = [b[@"item"] name];
+                if (nm) [oldNames addObject:nm];
+            }
+            if (++me->_benchHits >= 2 && ![sig isEqualToString:[oldNames componentsJoinedByString:@"|"]]) {
+                me->_bench = found;
+                [me refreshHUDFromState];
+            }
+        } else {
+            me->_benchCand = sig;
+            me->_benchHits = 1;
+        }
+    }];
 }
 
 // Đồ đội cần: tên gọn → tướng (đồ của đội meta, carry trước, rồi đồ gợi ý lolchess).

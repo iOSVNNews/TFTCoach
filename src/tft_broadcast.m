@@ -38,6 +38,7 @@ static const uint16_t kTFTLinkPort = 47823;
     NSArray *_listTexts, *_midTexts, *_traitTexts;
     int _perf;                     // 0 = Mượt, 1 = Cân bằng (mặc định), 2 = Tối đa — app gửi về qua socket
     NSString *_invJPEG;            // ảnh hàng đồ bên trái (base64) để app so với icon trang bị
+    BOOL _invDirty;                // chỉ gửi inv khi mới chụp lại để tiết kiệm RAM/socket
     CFAbsoluteTime _invAt;
     NSInteger _xpCur, _xpNeed;
     NSArray *_lastShop;
@@ -91,12 +92,12 @@ static NSArray<NSString *> *OCRLanguages(void) {
     return langs;
 }
 
-static VNRecognizeTextRequest *MakeRequest(void) {
+static VNRecognizeTextRequest *SharedTextRequest(CGFloat minHeight) {
     VNRecognizeTextRequest *r = [VNRecognizeTextRequest new];
     r.recognitionLevel = VNRequestTextRecognitionLevelAccurate;
     r.recognitionLanguages = OCRLanguages();
     r.usesLanguageCorrection = NO;
-    r.minimumTextHeight = 0.012;
+    r.minimumTextHeight = minHeight;
     return r;
 }
 
@@ -110,18 +111,23 @@ static CGImageRef CropScaled(CIImage *img, CIContext *ctx, CGRect norm, CGFloat 
     CGRect r = CGRectMake(e.origin.x + norm.origin.x * e.size.width, e.origin.y + norm.origin.y * e.size.height,
                           norm.size.width * e.size.width, norm.size.height * e.size.height);
     CIImage *c = [img imageByCroppingToRect:r];
-    CGFloat sc = MIN(1.0, maxW / r.size.width);
+    CGFloat sc = MIN(1.0, maxW / MAX(1.0, r.size.width));
     c = [c imageByApplyingTransform:CGAffineTransformMakeScale(sc, sc)];
+    c = [c imageByApplyingTransform:CGAffineTransformMakeTranslation(-c.extent.origin.x, -c.extent.origin.y)];
     return [ctx createCGImage:c fromRect:c.extent];
 }
 
-static NSArray<VNRecognizedTextObservation *> *OCR(CIImage *img, CIContext *ctx, CGRect roi, CGFloat maxW) {
+static NSArray<VNRecognizedTextObservation *> *OCRWithHeight(CIImage *img, CIContext *ctx, CGRect roi, CGFloat maxW, CGFloat minH) {
     CGImageRef cg = CropScaled(img, ctx, roi, maxW);
     if (!cg) return @[];
-    VNRecognizeTextRequest *r = MakeRequest();
+    VNRecognizeTextRequest *r = SharedTextRequest(minH);
     [[[VNImageRequestHandler alloc] initWithCGImage:cg options:@{}] performRequests:@[r] error:nil];
     CGImageRelease(cg);
     return r.results ?: @[];
+}
+
+static NSArray<VNRecognizedTextObservation *> *OCR(CIImage *img, CIContext *ctx, CGRect roi, CGFloat maxW) {
+    return OCRWithHeight(img, ctx, roi, maxW, 0.014);
 }
 
 // Tâm chữ theo toạ độ cả màn hình (chuẩn hoá, gốc dưới-trái).
@@ -147,13 +153,19 @@ static NSInteger NumberIn(NSString *s) {
     CIImage *raw = [CIImage imageWithCVPixelBuffer:px];
     CIImage *img = [raw imageByApplyingCGOrientation:ori];
     img = [img imageByApplyingTransform:CGAffineTransformMakeTranslation(-img.extent.origin.x, -img.extent.origin.y)];
-    // Game chơi ngang. Nếu iOS gửi khung dọc thì thử xoay 2 chiều, nhớ chiều nào đọc ra chữ.
-    if (img.extent.size.height > img.extent.size.width) {
-        // Đã từng thấy khung ngang (TFT) mà giờ khung dọc → đang ở app khác: giữ nguyên số cũ, không đọc.
-        // TFT chỉ chơi màn hình ngang. Khung dọc = đang ở app khác (kể cả TFT Coach): không đọc gì,
-        // giữ nguyên số đã có (tránh đọc nhầm % pin, giờ… thành vàng).
-        [self send:[self stateMessageChanged:NO seen:@[]]];
-        return;
+    BOOL wasPortraitBuffer = img.extent.size.height > img.extent.size.width;
+    if (wasPortraitBuffer) {
+        // Nếu đã từng thấy khung ngang tự nhiên mà giờ nhận khung dọc: thử xoay chỉ khi đang dùng chế độ _rotated,
+        // còn không có thể người dùng đang mở app dọc (như TFTCoach). Nếu chưa thấy game hoặc đang ở _rotated, thử xoay 90°.
+        if (_sawLandscape && !_rotated) {
+            _invDirty = NO;
+            [self send:[self stateMessageChanged:NO seen:@[]]];
+            return;
+        }
+        CGImagePropertyOrientation rot = _rotateLeft ? kCGImagePropertyOrientationLeft : kCGImagePropertyOrientationRight;
+        img = [img imageByApplyingCGOrientation:rot];
+        img = [img imageByApplyingTransform:CGAffineTransformMakeTranslation(-img.extent.origin.x, -img.extent.origin.y)];
+        _rotated = YES;
     } else {
         _rotated = NO;
         _sawLandscape = YES;
@@ -169,40 +181,53 @@ static NSInteger NumberIn(NSString *s) {
     CGRect levelROI = CGRectMake(0.00, 0.00, 0.22, 0.26);   // "Mua XP", ô cấp, "0/2"
     CGRect goldROI  = CGRectMake(0.80, 0.00, 0.20, 0.40);   // nút vàng góc dưới phải, "Đổi lại"
     NSArray *roundObs, *levelObs, *goldObs, *shopObs, *midObs;
-    @autoreleasepool { roundObs = OCR(img, ctx, roundROI, 1300); }
-    @autoreleasepool { levelObs = OCR(img, ctx, levelROI, 900); }
-    @autoreleasepool { goldObs  = OCR(img, ctx, goldROI, 900); }
+    @autoreleasepool { roundObs = OCRWithHeight(img, ctx, roundROI, 640, 0.025); }
+    @autoreleasepool { levelObs = OCRWithHeight(img, ctx, levelROI, 480, 0.022); }
+    @autoreleasepool { goldObs  = OCRWithHeight(img, ctx, goldROI, 480, 0.022); }
+    if (wasPortraitBuffer && roundObs.count + levelObs.count + goldObs.count == 0) {
+        _frame++;
+        if (_frame % 3 == 0) _rotateLeft = !_rotateLeft;
+        _invDirty = NO;
+        [self send:[self stateMessageChanged:NO seen:@[]]];
+        return;
+    }
+    if (wasPortraitBuffer) _sawLandscape = YES;
+
     // Vòng / cấp / vàng: mọi lần. Shop và giữa màn hình + danh sách: xen kẽ để mỗi lần đọc nhanh hơn.
     // Shop: mỗi 2 lần. Giữa màn hình + danh sách + tộc/hệ: Tối đa mỗi 2 lần, Cân bằng mỗi 3, Mượt mỗi 4.
     BOOL even = (_frame % 2 == 0);
     int slowEvery = _perf == 2 ? 2 : (_perf == 0 ? 4 : 3);
     BOOL slowTurn = (_frame % slowEvery) == 1;
     shopObs = @[];
-    if (even) { @autoreleasepool { shopObs = OCR(img, ctx, shopROI, _perf == 0 ? 1100 : 1500); } }
+    if (even) { @autoreleasepool { shopObs = OCRWithHeight(img, ctx, shopROI, _perf == 0 ? 800 : 1040, 0.015); } }
     CGRect midROI  = CGRectMake(0.06, 0.18, 0.88, 0.64);    // giữa: tên người chơi, thẻ lõi, Thắng/Thua
     CGRect listROI = CGRectMake(0.80, 0.22, 0.20, 0.72);    // danh sách người chơi + máu bên phải
     CGRect traitROI = CGRectMake(0.04, 0.30, 0.20, 0.62);   // bảng tộc/hệ bên trái (của sân đang xem)
     NSArray *listObs, *traitObs = @[];
     midObs = @[]; listObs = @[];
     if (slowTurn) {
-        @autoreleasepool { midObs   = OCR(img, ctx, midROI, _perf == 0 ? 1100 : 1400); }
-        @autoreleasepool { listObs  = OCR(img, ctx, listROI, 700); }
-        @autoreleasepool { traitObs = OCR(img, ctx, traitROI, 700); }
+        @autoreleasepool { midObs   = OCRWithHeight(img, ctx, midROI, _perf == 0 ? 800 : 1040, 0.014); }
+        @autoreleasepool { listObs  = OCRWithHeight(img, ctx, listROI, 540, 0.015); }
+        @autoreleasepool { traitObs = OCRWithHeight(img, ctx, traitROI, 540, 0.015); }
     }
-    // Hàng đồ bên trái (2 cột ô đồ): gửi ảnh nhỏ ~1 giây/lần, app nhận diện bằng cách so icon.
+    // Hàng đồ bên trái (2 cột ô đồ): gửi ảnh nhỏ ~1-3 giây/lần khi chụp mới, tránh gửi lặp mọi frame.
+    _invDirty = NO;
     if (CFAbsoluteTimeGetCurrent() - _invAt > (_perf == 2 ? 1.0 : (_perf == 0 ? 3.0 : 2.0))) {
         _invAt = CFAbsoluteTimeGetCurrent();
         CGRect invROI = CGRectMake(0.050, 0.26, 0.105, 0.64);
         CGRect e = img.extent;
         CGRect r = CGRectMake(invROI.origin.x * e.size.width, invROI.origin.y * e.size.height, invROI.size.width * e.size.width, invROI.size.height * e.size.height);
         CIImage *c = [img imageByCroppingToRect:r];
-        CGFloat sc = MIN(1.0, 180.0 / r.size.width);
+        CGFloat sc = MIN(1.0, 180.0 / MAX(1.0, r.size.width));
         c = [c imageByApplyingTransform:CGAffineTransformMakeScale(sc, sc)];
         c = [c imageByApplyingTransform:CGAffineTransformMakeTranslation(-c.extent.origin.x, -c.extent.origin.y)];
         CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
         NSData *jpg = [ctx JPEGRepresentationOfImage:c colorSpace:cs options:@{(id)kCGImageDestinationLossyCompressionQuality: @0.85}];
         CGColorSpaceRelease(cs);
-        _invJPEG = jpg ? [jpg base64EncodedStringWithOptions:0] : nil;
+        if (jpg.length) {
+            _invJPEG = [jpg base64EncodedStringWithOptions:0];
+            _invDirty = YES;
+        }
     }
     NSMutableArray *tt = [NSMutableArray array];
     for (VNRecognizedTextObservation *ob in traitObs) {
@@ -227,7 +252,8 @@ static NSInteger NumberIn(NSString *s) {
     _frame++;
     if (_rotated && roundObs.count + levelObs.count + goldObs.count == 0 && (_frame % 3 == 0)) _rotateLeft = !_rotateLeft;   // sai chiều → đổi
 
-    NSRegularExpression *roundRe = [NSRegularExpression regularExpressionWithPattern:@"(?:^|[^0-9])([1-7])\\s*[-–—]\\s*([1-7])(?:[^0-9]|$)" options:0 error:nil];
+    NSRegularExpression *roundRe = [NSRegularExpression regularExpressionWithPattern:@"(?:^|[^0-9])([1-8])\\s*[-–—~]\\s*([1-7])(?:[^0-9]|$)" options:0 error:nil];
+    NSRegularExpression *roundDotRe = [NSRegularExpression regularExpressionWithPattern:@"^\\s*([1-8])\\s*\\.\\s*([1-7])\\s*$" options:0 error:nil];
     NSRegularExpression *levelRe = [NSRegularExpression regularExpressionWithPattern:@"(cap|lv\\.?|lvl|level)\\s*:?\\s*(\\d{1,2})" options:0 error:nil];
 
     NSMutableArray *seen = [NSMutableArray array];
@@ -237,6 +263,7 @@ static NSInteger NumberIn(NSString *s) {
         if (!t) continue;
         [seen addObject:t.string];
         NSTextCheckingResult *m = [roundRe firstMatchInString:t.string options:0 range:NSMakeRange(0, t.string.length)];
+        if (!m) m = [roundDotRe firstMatchInString:t.string options:0 range:NSMakeRange(0, t.string.length)];
         if (m && t.confidence > roundConf) {
             round = [NSString stringWithFormat:@"%@-%@", [t.string substringWithRange:[m rangeAtIndex:1]], [t.string substringWithRange:[m rangeAtIndex:2]]];
             roundConf = t.confidence;
@@ -245,8 +272,8 @@ static NSInteger NumberIn(NSString *s) {
 
     // Cấp: số đứng riêng trong ô tròn cạnh nút "Mua XP" (không lấy giá XP, không lấy "0/2").
     NSInteger level = -1; float levelConf = 0;
-    NSRegularExpression *xpRe = [NSRegularExpression regularExpressionWithPattern:@"(\\d{1,2})\\s*/\\s*(\\d{1,2})" options:0 error:nil];
-    NSDictionary *xpToLevel = @{@2: @2, @6: @3, @10: @4, @20: @5, @36: @6, @48: @7, @72: @8, @76: @8, @80: @8, @84: @9};
+    NSRegularExpression *xpRe = [NSRegularExpression regularExpressionWithPattern:@"(\\d{1,3})\\s*/\\s*(\\d{1,3})" options:0 error:nil];
+    NSDictionary *xpToLevel = @{@2: @2, @6: @3, @10: @4, @20: @5, @36: @6, @48: @7, @60: @7, @68: @8, @72: @8, @76: @8, @80: @8, @84: @9, @100: @9};
     for (VNRecognizedTextObservation *ob in levelObs) {
         VNRecognizedText *t = [ob topCandidates:1].firstObject;
         if (!t) continue;
@@ -278,8 +305,10 @@ static NSInteger NumberIn(NSString *s) {
         VNRecognizedText *t = [ob topCandidates:1].firstObject;
         if (!t) continue;
         [seen addObject:t.string];
+        NSString *f = Fold(t.string);
+        if ([f containsString:@"doi lai"] || [f containsString:@"reroll"] || [f containsString:@"refresh"] || [f containsString:@"mua"] || [f containsString:@"buy"]) continue;
         CGPoint c = Center(ob, goldROI);
-        if (c.y > 0.22) continue;   // phía trên là nút Đổi lại
+        if (c.y > 0.25) continue;   // phía trên là nút Đổi lại
         NSInteger n = NumberIn(t.string);
         CGFloat hgt = ob.boundingBox.size.height * goldROI.size.height;
         if (n >= 0 && n <= 300 && hgt > goldH) { goldH = hgt; gold = n; goldConf = t.confidence; }
@@ -313,10 +342,11 @@ static NSInteger NumberIn(NSString *s) {
     if (slowTurn) { _listTexts = inGame ? lt : @[]; _midTexts = inGame ? mt : @[]; _traitTexts = inGame ? tt : @[]; }
     if (!inGame) { _listTexts = @[]; _midTexts = @[]; _traitTexts = @[]; }
     if (!inGame) { gold = -1; level = -1; [bottomTexts removeAllObjects]; _lastShop = @[]; }
-    // Chỉ chấp nhận khi đọc giống nhau 2 lần liên tiếp để tránh nhiễu.
+    // Chỉ chấp nhận khi đọc giống nhau 2 lần liên tiếp (hoặc độ tin cậy rất cao) để tránh nhiễu.
     BOOL changed = NO;
     if (round) {
-        if ([round isEqualToString:_candRound]) { if (++_roundHits >= 2 && ![round isEqualToString:_round]) { _round = round; changed = YES; } }
+        if (roundConf >= 0.85 && ![round isEqualToString:_round]) { _round = round; _candRound = round; _roundHits = 2; changed = YES; }
+        else if ([round isEqualToString:_candRound]) { if (++_roundHits >= 2 && ![round isEqualToString:_round]) { _round = round; changed = YES; } }
         else { _candRound = round; _roundHits = 1; }
     }
     // Đọc rõ (độ tin cậy cao) thì nhận ngay; không rõ thì chờ đọc giống nhau 2 lần.
@@ -359,14 +389,15 @@ static NSInteger NumberIn(NSString *s) {
     for (NSString *x in seen) { [all appendString:@" "]; [all appendString:Fold(x)]; }
     NSString *ph = nil;
     BOOL (^has)(NSArray *) = ^BOOL(NSArray *keys) { for (NSString *k in keys) if ([all containsString:k]) return YES; return NO; };
-    if (now - _roundSeenAt < 20 && _roundSeenAt > 0) ph = @"match";   // màn đi chợ / chọn lõi có thể che chữ vòng một lúc
+    BOOL recentlyInMatch = (_roundSeenAt > 0 && now - _roundSeenAt < 25);
+    if (recentlyInMatch || marker) ph = @"match";   // màn đi chợ / chọn lõi có thể che chữ vòng một lúc
     else if (has(@[@"chap nhan", @"accept", @"tu choi", @"decline", @"da tim thay", @"match found"])) ph = @"found";
     else if (has(@[@"dang tim", @"finding match", @"in queue", @"huy tim", @"thoi gian cho", @"estimated"])) ph = @"queue";
     else if (has(@[@"dang tai tran", @"loading", @"dang ket noi", @"connecting", @"dang vao tran"]) ||
              (!marker && [[NSRegularExpression regularExpressionWithPattern:@"\\d{1,3}\\s?%" options:0 error:nil] numberOfMatchesInString:all options:0 range:NSMakeRange(0, all.length)] >= 3)) ph = @"loading";
-    else if (has(@[@"cham de", @"nhan de", @"tap to", @"touch to", @"dang cap nhat", @"cap nhat du lieu", @"updating", @"dang tai du lieu",
+    else if (!recentlyInMatch && has(@[@"cham de", @"nhan de", @"tap to", @"touch to", @"dang cap nhat", @"cap nhat du lieu", @"updating", @"dang tai du lieu",
                    @"dang kiem tra", @"tai xuong", @"downloading", @"dang nhap", @"sign in", @"log in", @"dieu khoan", @"riot games", @"dang tai"])) ph = @"launch";
-    else if (has(@[@"tim tran", @"find match", @"xep hang", @"ranked", @"sanh cho", @"lobby", @"moi ban", @"invite", @"che do", @"game mode"])) ph = @"lobby";
+    else if (!recentlyInMatch && has(@[@"tim tran", @"find match", @"xep hang", @"ranked", @"sanh cho", @"lobby", @"moi ban", @"invite", @"che do", @"game mode"])) ph = @"lobby";
     if (ph) {
         if ([ph isEqualToString:_candPhase]) { if (++_phaseHits >= 2 && ![ph isEqualToString:_phase]) { _phase = ph; changed = YES; } }
         else { _candPhase = ph; _phaseHits = 1; }
@@ -396,7 +427,8 @@ static NSInteger NumberIn(NSString *s) {
     msg[@"list"] = _listTexts ?: @[];
     msg[@"mid"] = _midTexts ?: @[];
     msg[@"traits"] = _traitTexts ?: @[];
-    if (_invJPEG && [_phase isEqualToString:@"match"]) msg[@"inv"] = _invJPEG;
+    if (_invDirty && _invJPEG && [_phase isEqualToString:@"match"]) msg[@"inv"] = _invJPEG;
+    _invDirty = NO;
     msg[@"changed"] = @(changed);
     return msg;
 }

@@ -3,7 +3,8 @@
 static const int kN = 16;   // mẫu 16×16 RGB
 
 // Vector màu 16×16 (đã trừ màu trung bình từng kênh để bớt lệch sáng tối) từ một vùng của ảnh.
-static BOOL Fingerprint(CGImageRef img, CGRect r, float *out) {
+// Trả về NO nếu ô gần như trơn/rỗng (phương sai màu quá thấp) để tránh ô trống nhận nhầm thành đồ tối màu.
+static BOOL FingerprintVar(CGImageRef img, CGRect r, float *out, float *outVar) {
     if (!img || r.size.width < 4 || r.size.height < 4) return NO;
     CGImageRef crop = CGImageCreateWithImageInRect(img, r);
     if (!crop) return NO;
@@ -20,8 +21,19 @@ static BOOL Fingerprint(CGImageRef img, CGRect r, float *out) {
     float mean[3] = {0, 0, 0};
     for (int i = 0; i < kN * kN; i++) for (int c = 0; c < 3; c++) mean[c] += px[i * 4 + c];
     for (int c = 0; c < 3; c++) mean[c] /= kN * kN;
-    for (int i = 0; i < kN * kN; i++) for (int c = 0; c < 3; c++) out[i * 3 + c] = px[i * 4 + c] - mean[c] * 0.6f;
+    float var = 0;
+    for (int i = 0; i < kN * kN; i++) for (int c = 0; c < 3; c++) {
+        float v = px[i * 4 + c];
+        float d = v - mean[c];
+        var += d * d;
+        out[i * 3 + c] = v - mean[c] * 0.6f;
+    }
+    if (outVar) *outVar = var / (kN * kN * 3);
     return YES;
+}
+
+static BOOL Fingerprint(CGImageRef img, CGRect r, float *out) {
+    return FingerprintVar(img, r, out, NULL);
 }
 
 static float Dist(const float *a, const float *b) {
@@ -131,8 +143,8 @@ static float Dist(const float *a, const float *b) {
             CGFloat side = slotH * 0.74;   // bỏ viền vàng của ô
             CGRect r = CGRectMake(cx - side / 2, cy - side / 2, side, side);
             if (CGRectGetMaxX(r) > W || CGRectGetMaxY(r) > H || r.origin.x < 0 || r.origin.y < 0) continue;
-            float v[kN * kN * 3];
-            if (!Fingerprint(cg, r, v)) continue;
+            float v[kN * kN * 3]; float patchVar = 0;
+            if (!FingerprintVar(cg, r, v, &patchVar) || patchVar < 120.0f) continue;
             float best = 1e9, second = 1e9; TFTItemTemplate *bt = nil;
             for (TFTItemTemplate *t in tpl) {
                 float d = Dist(v, (const float *)t.vec.bytes);
@@ -144,5 +156,14 @@ static float Dist(const float *a, const float *b) {
         }
     }
     return out;
+}
+
+- (void)recognizeBenchData:(NSData *)jpegData completion:(void (^)(NSArray<NSDictionary *> *))done {
+    if (!jpegData.length) { dispatch_async(dispatch_get_main_queue(), ^{ done(@[]); }); return; }
+    dispatch_async(_q, ^{
+        UIImage *img = [UIImage imageWithData:jpegData];
+        NSArray *res = img ? [self recognizeBench:img] : @[];
+        dispatch_async(dispatch_get_main_queue(), ^{ done(res); });
+    });
 }
 @end

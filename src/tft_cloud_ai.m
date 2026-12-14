@@ -116,7 +116,7 @@ static double ModelScore(TFTAIProvider p, NSString *name) {
     if (p == TFTAIProviderClaude) s += Has(n, @"opus") ? 3 : Has(n, @"sonnet") ? 2 : 0;
     else if (p == TFTAIProviderGemini) s += Has(n, @"ultra") ? 4 : Has(n, @"pro") ? 3 : Has(n, @"flash-lite") ? 0 : Has(n, @"flash") ? 1 : 0.5;
     else {
-        s += Has(n, @"nano") ? -1 : Has(n, @"mini") ? 0 : Has(n, @"fast") ? 1 : 2;
+        s += Has(n, @"astra") ? 4 : Has(n, @"nano") ? -1 : Has(n, @"mini") ? 0 : Has(n, @"fast") ? 1 : 2;
         if ([n hasPrefix:@"chatgpt"]) s -= 0.5;
     }
     if (Has(n, @"preview") || Has(n, @"exp") || Has(n, @"beta")) s -= 0.3;
@@ -270,7 +270,10 @@ NSString *const TFTAIProbeProgressNotification = @"TFTAIProbeProgressNotificatio
     if (p == TFTAIProviderCustom && ![self customBaseURL].length) return [NSString stringWithFormat:TFTL(@"%@ · chưa có địa chỉ máy chủ", @"%@ · no server URL"), name];
     if (p != TFTAIProviderCustom && ![self keyFor:p].length) return [NSString stringWithFormat:TFTL(@"%@ · chưa có API key", @"%@ · no API key"), name];
     NSString *m = [self modelFor:p];
-    return m.length ? [NSString stringWithFormat:@"%@ · %@", name, m] : name;
+    if (!m.length) return name;
+    BOOL maxThink = ![NSUserDefaults.standardUserDefaults boolForKey:[@"aiFast_" stringByAppendingString:ProvKey(p)]]
+        && [NSUserDefaults.standardUserDefaults boolForKey:[@"aiMaxThink_" stringByAppendingString:ProvKey(p)]];
+    return maxThink ? [NSString stringWithFormat:@"%@ · %@ (Max)", name, m] : [NSString stringWithFormat:@"%@ · %@", name, m];
 }
 
 + (void)fetchModelsFor:(TFTAIProvider)p key:(NSString *)key completion:(void (^)(NSArray<NSString *> *, NSString *))done {
@@ -359,8 +362,8 @@ static void ProbeModels(TFTAIProvider p, NSString *key, NSArray *models, void (^
         } else {
             url = [OpenAIBase(p) stringByAppendingString:@"/chat/completions"];
             h = key.length ? @{@"Authorization": [@"Bearer " stringByAppendingString:key]} : @{};
-            body = p == TFTAIProviderOpenAI ? @{@"model": model, @"max_completion_tokens": @16, @"messages": @[@{@"role": @"user", @"content": @"hi"}]}
-                                            : @{@"model": model, @"max_tokens": @8, @"messages": @[@{@"role": @"user", @"content": @"hi"}]};
+            body = p == TFTAIProviderOpenAI ? @{@"model": model, @"max_completion_tokens": @64, @"messages": @[@{@"role": @"user", @"content": @"hi"}]}
+                                            : @{@"model": model, @"max_tokens": @16, @"messages": @[@{@"role": @"user", @"content": @"hi"}]};
         }
         dispatch_group_enter(g);
         SendJSONT(@"POST", url, h, body, 15, ^(NSInteger status, id json, NSString *err) {
@@ -417,19 +420,25 @@ static BOOL ModelError(NSInteger status, NSString *err) {
 }
 
 static NSInteger gBigOut = 0;   // >0: lời đáp dài (dịch hàng loạt), dùng thay giới hạn ngắn của HUD
-static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger idx, BOOL extras,
+static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger idx, BOOL extras, BOOL maxThink,
                     NSString *system, NSString *prompt, void (^done)(NSString *, NSString *)) {
     NSString *model = models[idx];
     NSString *url; NSDictionary *h; NSMutableDictionary *body;
+    NSTimeInterval timeout = (maxThink && gBigOut == 0) ? 120 : 60;
     if (p == TFTAIProviderGemini) {
         url = [NSString stringWithFormat:@"https://generativelanguage.googleapis.com/v1beta/models/%@:generateContent?key=%@", model, Enc(key)];
         h = @{};
-        NSMutableDictionary *gc = [@{@"maxOutputTokens": @(gBigOut > 0 ? gBigOut + 1024 : 2048), @"temperature": @0.3} mutableCopy];
+        NSMutableDictionary *gc = [@{@"maxOutputTokens": @(gBigOut > 0 ? gBigOut + 1024 : (maxThink ? 4096 : 2048)), @"temperature": @0.3} mutableCopy];
         NSString *lm = model.lowercaseString;
-        if (extras) {   // nghĩ ít để trả lời nhanh trên HUD
-            if (Has(lm, @"gemini-3")) gc[@"thinkingConfig"] = @{@"thinkingLevel": @"low"};
-            else if (Has(lm, @"2.5-pro")) gc[@"thinkingConfig"] = @{@"thinkingBudget": @128};
-            else if (Has(lm, @"2.5")) gc[@"thinkingConfig"] = @{@"thinkingBudget": @0};
+        if (extras) {
+            if (maxThink) {
+                if (Has(lm, @"gemini-3")) gc[@"thinkingConfig"] = @{@"thinkingLevel": @"high"};
+                else if (Has(lm, @"2.5")) gc[@"thinkingConfig"] = @{@"thinkingBudget": @8192};
+            } else {   // nghĩ ít để trả lời nhanh trên HUD
+                if (Has(lm, @"gemini-3")) gc[@"thinkingConfig"] = @{@"thinkingLevel": @"low"};
+                else if (Has(lm, @"2.5-pro")) gc[@"thinkingConfig"] = @{@"thinkingBudget": @128};
+                else if (Has(lm, @"2.5")) gc[@"thinkingConfig"] = @{@"thinkingBudget": @0};
+            }
         }
         body = [@{@"systemInstruction": @{@"parts": @[@{@"text": system}]},
                   @"contents": @[@{@"role": @"user", @"parts": @[@{@"text": prompt}]}],
@@ -437,39 +446,46 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
     } else if (p == TFTAIProviderClaude) {
         url = @"https://api.anthropic.com/v1/messages";
         h = @{@"x-api-key": key, @"anthropic-version": @"2023-06-01"};
-        body = [@{@"model": model, @"max_tokens": @(gBigOut > 0 ? gBigOut : 500), @"system": system,
+        body = [@{@"model": model, @"max_tokens": @(gBigOut > 0 ? gBigOut : (maxThink ? 2048 : 500)), @"system": system,
                   @"messages": @[@{@"role": @"user", @"content": prompt}]} mutableCopy];
     } else {
         url = [OpenAIBase(p) stringByAppendingString:@"/chat/completions"];
         h = key.length ? @{@"Authorization": [@"Bearer " stringByAppendingString:key]} : @{};
         body = [@{@"model": model,
                   @"messages": @[@{@"role": @"system", @"content": system}, @{@"role": @"user", @"content": prompt}]} mutableCopy];
-        if (p == TFTAIProviderOpenAI) {
-            body[@"max_completion_tokens"] = @(gBigOut > 0 ? gBigOut + 1500 : 1500);
-            NSString *m = model.lowercaseString;
-            // Model suy luận: nghĩ ít nhất có thể để trả lời nhanh trên HUD.
+        NSString *m = model.lowercaseString;
+        BOOL isAstraOrGpt6 = Has(m, @"astra") || [m hasPrefix:@"gpt-6"];
+        if (p == TFTAIProviderOpenAI || isAstraOrGpt6) {
+            body[@"max_completion_tokens"] = @(gBigOut > 0 ? gBigOut + 1500 : (maxThink ? 4096 : 1500));
             if (extras) {
-                if ([m hasPrefix:@"gpt-5."]) body[@"reasoning_effort"] = @"none";          // GPT-5.1 trở lên
-                else if ([m hasPrefix:@"gpt-5"]) body[@"reasoning_effort"] = @"minimal";
-                else if ([m hasPrefix:@"o1"] || [m hasPrefix:@"o3"] || [m hasPrefix:@"o4"]) body[@"reasoning_effort"] = @"low";
+                if (maxThink) {
+                    if (isAstraOrGpt6) body[@"reasoning_effort"] = @"max";
+                    else if ([m hasPrefix:@"gpt-5"] || [m hasPrefix:@"o1"] || [m hasPrefix:@"o3"] || [m hasPrefix:@"o4"]) body[@"reasoning_effort"] = @"high";
+                } else {
+                    // Model suy luận: nghĩ ít nhất có thể để trả lời nhanh trên HUD.
+                    if (isAstraOrGpt6) body[@"reasoning_effort"] = @"low";
+                    else if ([m hasPrefix:@"gpt-5."]) body[@"reasoning_effort"] = @"none";      // GPT-5.1 trở lên
+                    else if ([m hasPrefix:@"gpt-5"]) body[@"reasoning_effort"] = @"minimal";
+                    else if ([m hasPrefix:@"o1"] || [m hasPrefix:@"o3"] || [m hasPrefix:@"o4"]) body[@"reasoning_effort"] = @"low";
+                }
             }
         } else {
-            body[@"max_tokens"] = @(gBigOut > 0 ? gBigOut : 700);
-            if (extras && p == TFTAIProviderGrok && Has(model.lowercaseString, @"mini")) body[@"reasoning_effort"] = @"low";
+            body[@"max_tokens"] = @(gBigOut > 0 ? gBigOut : (maxThink ? 2048 : 700));
+            if (extras && p == TFTAIProviderGrok && Has(m, @"mini")) body[@"reasoning_effort"] = maxThink ? @"high" : @"low";
         }
     }
-    SendJSON(@"POST", url, h, body, ^(NSInteger status, id json, NSString *err) {
+    SendJSONT(@"POST", url, h, body, timeout, ^(NSInteger status, id json, NSString *err) {
         if (!err) {
             NSString *t = TextFromResponse(p, json);
             if (t.length) { done(t, nil); return; }
             err = TFTL(@"AI trả về rỗng.", @"Empty answer.");
         }
         if (extras && status == 400 && (Has(err.lowercaseString, @"reasoning") || Has(err.lowercaseString, @"unsupported") || Has(err.lowercaseString, @"thinking"))) {
-            Attempt(p, key, models, idx, NO, system, prompt, done); return;
+            Attempt(p, key, models, idx, NO, NO, system, prompt, done); return;
         }
         if (ModelUnavailable(status, err)) ForgetModel(p, model);
         if (ModelError(status, err) && idx + 1 < models.count && idx < 4) {
-            Attempt(p, key, models, idx + 1, YES, system, prompt, done); return;
+            Attempt(p, key, models, idx + 1, YES, maxThink, system, prompt, done); return;
         }
         if (idx > 0 && !ModelError(status, err)) [TFTCloudAI setModel:model for:p];
         done(nil, err);
@@ -488,7 +504,7 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
     if (cur.length && ![models containsObject:cur]) [models addObject:cur];
     if (!models.count) { done(nil, @"no model"); return; }
     gBigOut = maxTokens;
-    Attempt(p, key, models, 0, YES, system, prompt, ^(NSString *text, NSString *err) { gBigOut = 0; done(text, err); });
+    Attempt(p, key, models, 0, YES, NO, system, prompt, ^(NSString *text, NSString *err) { gBigOut = 0; done(text, err); });
     gBigOut = 0;   // Attempt đã dựng xong yêu cầu đầu; lần thử lại dùng mặc định
 }
 
@@ -497,6 +513,8 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
     NSString *key = [self keyFor:p];
     if (p == TFTAIProviderLocal || (!key.length && p != TFTAIProviderCustom) || ![self active]) { done(nil, TFTL(@"Chưa cài nguồn AI. Vào “Nguồn AI” để nhập.", @"AI source not set up. Open “AI source”.")); return; }
     key = key ?: @"";
+    BOOL fast = [NSUserDefaults.standardUserDefaults boolForKey:[@"aiFast_" stringByAppendingString:ProvKey(p)]];
+    BOOL maxThink = !fast && [NSUserDefaults.standardUserDefaults boolForKey:[@"aiMaxThink_" stringByAppendingString:ProvKey(p)]];
     NSString *model = [self modelFor:p];
     NSMutableArray *models = [NSMutableArray array];
     if (model.length) [models addObject:model];
@@ -504,11 +522,11 @@ static void Attempt(TFTAIProvider p, NSString *key, NSArray *models, NSUInteger 
     if (!models.count) {
         [self fetchModelsFor:p key:key completion:^(NSArray *ranked, NSString *error) {
             if (!ranked.count) { done(nil, error); return; }
-            Attempt(p, key, ranked, 0, YES, system, prompt, done);
+            Attempt(p, key, ranked, 0, YES, maxThink, system, prompt, done);
         }];
         return;
     }
-    Attempt(p, key, models, 0, YES, system, prompt, ^(NSString *text, NSString *err) {
+    Attempt(p, key, models, 0, YES, maxThink, system, prompt, ^(NSString *text, NSString *err) {
         // Model dự phòng chạy được: nhớ lại để lần sau dùng luôn.
         done(text, err);
     });
@@ -758,7 +776,7 @@ typedef NS_ENUM(NSInteger, TFTDetailSection) { TFTSecLogin, TFTSecServer, TFTSec
 - (NSInteger)tableView:(UITableView *)tv numberOfRowsInSection:(NSInteger)s {
     switch ([self kind:s]) {
         case TFTSecLogin: return 1;
-        case TFTSecSpeed: return 2;
+        case TFTSecSpeed: return 3;
         case TFTSecServer: return 3;
         case TFTSecKey: return 2;
         case TFTSecConnect: return _status.length ? 2 : 1;
@@ -820,14 +838,22 @@ typedef NS_ENUM(NSInteger, TFTDetailSection) { TFTSecLogin, TFTSecServer, TFTSec
         }
         case TFTSecSpeed: {
             BOOL fast = [NSUserDefaults.standardUserDefaults boolForKey:[@"aiFast_" stringByAppendingString:ProvKey(_p)]];
-            BOOL on = (ip.row == 1) == fast;
+            BOOL maxThink = !fast && [NSUserDefaults.standardUserDefaults boolForKey:[@"aiMaxThink_" stringByAppendingString:ProvKey(_p)]];
+            BOOL on = (ip.row == 0 && !fast && !maxThink) || (ip.row == 1 && !fast && maxThink) || (ip.row == 2 && fast);
             UITableViewCell *c = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:nil];
-            c.imageView.image = TFTBadgeIcon(ip.row == 0 ? @"brain" : @"bolt.fill", ip.row == 0 ? UIColor.systemPurpleColor : UIColor.systemOrangeColor, 30);
-            c.textLabel.text = ip.row == 0 ? TFTL(@"Thông minh nhất", @"Smartest") : TFTL(@"Nhanh nhất", @"Fastest");
+            NSString *ic = ip.row == 1 ? @"sparkles" : (ip.row == 0 ? @"brain" : @"bolt.fill");
+            UIColor *col = ip.row == 1 ? UIColor.systemIndigoColor : (ip.row == 0 ? UIColor.systemPurpleColor : UIColor.systemOrangeColor);
+            c.imageView.image = TFTBadgeIcon(ic, col, 30);
+            c.textLabel.text = ip.row == 0 ? TFTL(@"Thông minh nhất", @"Smartest")
+                             : ip.row == 1 ? TFTL(@"Suy luận tối đa (Astra Max)", @"Max Reasoning (Astra Max)")
+                                           : TFTL(@"Nhanh nhất", @"Fastest");
             c.textLabel.font = F(18, UIFontWeightSemibold);
-            c.detailTextLabel.text = ip.row == 0 ? TFTL(@"Model cao nhất, nghĩ ít để vẫn nhanh", @"Best model, light thinking") : TFTL(@"Model nhẹ (Flash, mini, Haiku…), trả lời 1–3 giây", @"Light model (Flash, mini, Haiku…), 1–3 s answers");
+            c.detailTextLabel.text = ip.row == 0 ? TFTL(@"Model cao nhất, nghĩ ít để vẫn nhanh", @"Best model, light thinking")
+                                   : ip.row == 1 ? TFTL(@"Bật reasoning_effort=max cho Astra 6.3 (chậm hơn, nghĩ sâu)", @"Uses reasoning_effort=max for Astra 6.3 (slower, deeper)")
+                                                 : TFTL(@"Model nhẹ (Flash, mini, Haiku…), trả lời 1–3 giây", @"Light model (Flash, mini, Haiku…), 1–3 s answers");
             c.detailTextLabel.font = F(14, UIFontWeightRegular);
             c.detailTextLabel.textColor = UIColor.secondaryLabelColor;
+            c.detailTextLabel.numberOfLines = 2;
             if (on) c.accessoryView = [[UIImageView alloc] initWithImage:TFTBadgeIcon(@"checkmark", [UIColor colorWithRed:0.2 green:0.75 blue:0.45 alpha:1], 24)];
             return c;
         }
@@ -880,13 +906,15 @@ typedef NS_ENUM(NSInteger, TFTDetailSection) { TFTSecLogin, TFTSecServer, TFTSec
     switch ([self kind:ip.section]) {
         case TFTSecLogin: [self openLogin]; break;
         case TFTSecSpeed: {
-            BOOL fast = ip.row == 1;
+            BOOL fast = (ip.row == 2);
+            BOOL maxThink = (ip.row == 1);
             [NSUserDefaults.standardUserDefaults setBool:fast forKey:[@"aiFast_" stringByAppendingString:ProvKey(_p)]];
+            [NSUserDefaults.standardUserDefaults setBool:maxThink forKey:[@"aiMaxThink_" stringByAppendingString:ProvKey(_p)]];
             NSString *m = fast ? [TFTCloudAI fastestModelFor:_p] : [TFTCloudAI rankedModelsFor:_p].firstObject;
             if (m) [TFTCloudAI setModel:m for:_p];
             [NSUserDefaults.standardUserDefaults setBool:fast forKey:[@"aiModelManual_" stringByAppendingString:ProvKey(_p)]];
             [TFTCloudAI setProvider:_p];
-            [self setStatus:[NSString stringWithFormat:TFTL(@"Đang dùng: %@", @"Using: %@"), m ?: @"?"] color:UIColor.systemGreenColor];
+            [self setStatus:[NSString stringWithFormat:TFTL(@"Đang dùng: %@%@", @"Using: %@%@"), m ?: @"?", maxThink ? @" (Max)" : @""] color:UIColor.systemGreenColor];
             break;
         }
         case TFTSecServer: if (ip.row == 1) [self pickPreset]; break;
