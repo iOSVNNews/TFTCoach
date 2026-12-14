@@ -496,6 +496,8 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
     NSString *_metatftPatch;
     NSURLSession *_session;
     NSMutableArray *_waiters;
+    NSMutableDictionary<NSString *, NSNumber *> *_referenceTimes;
+    NSSet<NSString *> *_failedReferences;
 }
 
 + (TFTMetaStore *)shared {
@@ -630,6 +632,26 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
              @"component": [component sortedArrayUsingComparator:byName]};
 }
 
+- (TFTReferenceAge)referenceAgeForSource:(NSString *)source {
+    return TFTReferenceAgeAt([_referenceTimes[source] doubleValue], NSDate.date.timeIntervalSince1970, kStaleAfter);
+}
+
+- (NSDate *)referenceDateForSource:(NSString *)source {
+    if ([self referenceAgeForSource:source] == TFTReferenceUnknown) return nil;
+    return [NSDate dateWithTimeIntervalSince1970:[_referenceTimes[source] doubleValue]];
+}
+
+- (BOOL)referenceRefreshFailedForSource:(NSString *)source {
+    return [_failedReferences containsObject:source];
+}
+
+- (NSString *)referencePatchForSource:(NSString *)source {
+    if ([source isEqualToString:@"TFT Academy"]) return _academyPatch ?: @"";
+    if ([source isEqualToString:@"lolchess"]) return _lolchessPatch ?: @"";
+    if ([source isEqualToString:@"MetaTFT"]) return _metatftPatch ?: @"";
+    return @"";
+}
+
 - (NSString *)updatedAgoText {
     if (!_lastUpdated) return TFTL(@"chưa cập nhật", @"not updated yet");
     NSTimeInterval s = -[_lastUpdated timeIntervalSinceNow];
@@ -677,6 +699,17 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
         TFTCompGuide *guide = [TFTCompGuide guideFromDictionary:Dict(g)];
         if (guide) _guides[guide.compId] = guide;
     }
+    // The old global "updated" field is the newest successful refresh, not
+    // proof that all three providers succeeded. Do not inherit it per source.
+    _referenceTimes = [NSMutableDictionary dictionary];
+    _failedReferences = [NSSet set];
+    NSDictionary *times = Dict(root[@"sourceUpdated"]);
+    for (NSString *source in @[@"TFT Academy", @"lolchess", @"MetaTFT"]) {
+        NSNumber *stamp = times[source];
+        if ([stamp isKindOfClass:NSNumber.class] &&
+            TFTReferenceAgeAt(stamp.doubleValue, NSDate.date.timeIntervalSince1970, kStaleAfter) != TFTReferenceUnknown)
+            _referenceTimes[source] = stamp;
+    }
     double ts = [root[@"updated"] doubleValue];
     _lastUpdated = ts > 0 ? [NSDate dateWithTimeIntervalSince1970:ts] : nil;
     [self rebuildPatchLabel];
@@ -693,7 +726,7 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
     NSDictionary *root = @{@"updated": @(_lastUpdated.timeIntervalSince1970), @"lp": _lolchessPatch ?: @"",
                            @"mp": _metatftPatch ?: @"", @"ms": _metatftSet ?: @"", @"lolchess": l, @"metatft": m,
                            @"academy": ac, @"acv": @2, @"acl": TFTLangCode(), @"ap": _academyPatch ?: @"", @"aat": _acAugTier ?: @{}, @"ait": _acItemTier ?: @{},
-                           @"guides3": guides};
+                           @"guides3": guides, @"sourceUpdated": [_referenceTimes copy] ?: @{}};
     NSData *data = [NSJSONSerialization dataWithJSONObject:root options:0 error:nil];
     [data writeToURL:[self cacheURL] atomically:YES];
 }
@@ -742,6 +775,7 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
         if (completion) [self->_waiters addObject:[completion copy]];
         if (self->_isRefreshing) return;
         self->_isRefreshing = YES;
+        NSString *referenceLanguage = TFTLangCode();
         [NSNotificationCenter.defaultCenter postNotificationName:TFTMetaStoreDidUpdateNotification object:self];
 
         dispatch_group_t g = dispatch_group_create();
@@ -777,6 +811,18 @@ static NSArray *SortTraits(NSArray<TFTMetaTrait *> *t) {
             if (mtErr) [errs addObject:[NSString stringWithFormat:@"MetaTFT: %@", mtErr]];
             if (acErr) [errs addObject:[NSString stringWithFormat:@"TFT Academy: %@", acErr]];
             self->_lastError = [errs componentsJoinedByString:@" · "];
+            // This metadata does not alter refresh timing, ranking or selection.
+            NSNumber *now = @(NSDate.date.timeIntervalSince1970);
+            NSMutableSet *failed = [NSMutableSet set];
+            if (ac.count) self->_referenceTimes[@"TFT Academy"] = now; else [failed addObject:@"TFT Academy"];
+            if (lol.count) self->_referenceTimes[@"lolchess"] = now; else [failed addObject:@"lolchess"];
+            if (mt.count) self->_referenceTimes[@"MetaTFT"] = now; else [failed addObject:@"MetaTFT"];
+            self->_failedReferences = [failed copy];
+            if (![referenceLanguage isEqualToString:TFTLangCode()]) {
+                // Never certify the current language with another locale's response.
+                [self->_referenceTimes removeAllObjects];
+                self->_failedReferences = [NSSet set];
+            }
             if (any) {
                 self->_lastUpdated = [NSDate date];
                 [self rebuildPatchLabel];
